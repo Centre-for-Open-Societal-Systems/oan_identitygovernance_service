@@ -126,15 +126,15 @@ class CatalogueController(BaseController):
         await db.commit()
         return ok({"client_id": client_id, "name": name})
 
-    async def get_role_permissions(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(VIEWER, OPERATOR))):
-        """Read live from the managed service."""
+    async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(VIEWER, OPERATOR))):
+        """Read live from the managed service; `resource` limits it to one doctype."""
         async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
-            return ok(await svc.get_permissions(name))
+            return ok(await svc.get_permissions(name, resource))
 
     async def set_role_permissions(self, realm: str, client_id: str, name: str, body: schemas.RolePermissionsIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
         """Section 3.3: the service decides what may be granted and is the source of truth for what is."""
-        pairs = sorted({(x.resource, x.action) for x in body.permissions})
-        wanted = [{"resource": r, "action": a} for r, a in pairs]
+        pairs = sorted({(x.resource, x.action, x.permlevel) for x in body.permissions})
+        wanted = [{"resource": r, "action": a, "permlevel": l} for r, a, l in pairs]
         async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
             before = await svc.get_permissions(name)
             await svc.set_permissions(name, wanted)

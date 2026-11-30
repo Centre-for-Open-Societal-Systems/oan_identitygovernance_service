@@ -1,5 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field
 
+from app.services.common import app_kind
+
 
 class ApplicationIn(BaseModel):
     realm: str
@@ -22,6 +24,7 @@ class RoleRef(BaseModel):
 class PermissionPair(BaseModel):
     resource: str
     action: str
+    permlevel: int = 0
 
 
 class RolePermissionsIn(BaseModel):
@@ -56,10 +59,11 @@ class ApplicationOut(BaseModel):
     admin_api_url: str | None
     description: str | None
     enabled: bool
+    kind: str = "service"  # "service" or "registry", from the `registry_applications` setting
 
     @classmethod
     def of(cls, realm: str, client: dict):
-        return cls(
+        return cls(kind=app_kind(realm, client["clientId"]), 
             realm=realm, client_id=client["clientId"], admin_api_url=client.get("rootUrl") or None,
             description=client.get("description") or None, enabled=client.get("enabled", True),
         )
