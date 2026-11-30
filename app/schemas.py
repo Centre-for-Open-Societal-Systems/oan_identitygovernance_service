@@ -72,6 +72,8 @@ class ApplicationOut(BaseModel):
 class ApplicationCreatedOut(ApplicationOut):
     client_secret: str | None  # None for a public client
     client_secret_note: str = "Shown once. Not stored."
+    credentials_pushed: bool = False  # the service accepted the client id and secret
+    credentials_note: str | None = None  # why not, when it did not: set admin_client_id and admin_client_secret by hand
 
 
 class RoleOut(BaseModel):

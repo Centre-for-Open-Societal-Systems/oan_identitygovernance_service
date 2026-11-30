@@ -10,7 +10,7 @@ from app.db import get_session
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
 from app.schemas import ApplicationCreatedOut, ApplicationOut, RoleOut
-from app.services.common import MANAGED_ATTRIBUTE, audit, check_realm, get_app, managed_clients
+from app.services.common import MANAGED_ATTRIBUTE, app_kind, audit, check_realm, get_app, managed_clients
 
 _config = Settings.get_config(strict=False)
 CENTRAL_ADMIN_ROLE = "OAN Administrator"
@@ -78,7 +78,24 @@ class CatalogueController(BaseController):
         audit(db, p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": body.admin_api_url})
         await db.commit()
         client = await get_app(body.realm, body.client_id)
-        return ok(ApplicationCreatedOut(**ApplicationOut.of(body.realm, client).model_dump(), client_secret=secret))
+        pushed, note = await self._push_credentials(client, body.realm, body.client_id, secret, p.token)
+        return ok(ApplicationCreatedOut(
+            **ApplicationOut.of(body.realm, client).model_dump(), client_secret=secret, credentials_pushed=pushed, credentials_note=note,
+        ))
+
+    @staticmethod
+    async def _push_credentials(client: dict, realm: str, client_id: str, secret: str | None, token: str) -> tuple[bool, str | None]:
+        """Best effort: the application exists in Keycloak either way, so a refusal is reported, not raised."""
+        if app_kind(realm, client_id) == "registry":
+            return False, "Registries take no credentials from RBAC."
+        if not secret:
+            return False, "The client is public and has no secret."
+        try:
+            async with ServiceAdapter(client, token) as svc:
+                await svc.set_credentials(realm, client_id, secret)
+        except RbacError as e:
+            return False, f"Set admin_client_id and admin_client_secret on the service's login option by hand: {e.message}"
+        return True, None
 
     async def list_applications(self, realm: str | None = None, _: Principal = Depends(require(VIEWER, OPERATOR))):
         realms = [check_realm(realm)] if realm else _config.managed_realms
