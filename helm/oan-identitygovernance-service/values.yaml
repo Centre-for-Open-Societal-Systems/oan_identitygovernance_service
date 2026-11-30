@@ -51,6 +51,11 @@ envVars:
   RBAC_AUTH_REALM: staff
   # Realms whose clients and users RBAC manages (JSON list).
   RBAC_MANAGED_REALMS: '["staff"]'
+  # Applications that are registries, as "realm/client_id" (JSON list). All others are services.
+  RBAC_REGISTRY_APPLICATIONS: '[]'
+  # OpenG2P Audit Manager: emission needs both set; on by default. Audit Manager is installed once per environment by commons-services.
+  RBAC_AUDIT_ENABLED: 'true'
+  RBAC_AUDIT_MANAGER_URL: 'http://commons-services-auditmanager:80'
   RBAC_AUTH_CLIENT_ID: '{{ .Values.keycloakClient.clientId }}'
   RBAC_PUBLIC_URL: 'https://{{ .Values.global.hostname }}'
   RBAC_POST_LOGIN_URL: 'https://{{ .Values.global.hostname }}/'
