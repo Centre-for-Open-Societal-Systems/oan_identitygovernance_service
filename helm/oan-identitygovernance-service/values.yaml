@@ -1,29 +1,8 @@
 global:
   hostname: 'rbac.trial.openg2p.org'
 
-  # Database (provisioned by the postgres-init subchart)
-  postgresqlHost: commons-postgresql
-  rbacDB: '{{ printf "%s" .Release.Name | replace "-" "_" }}'
-  rbacDBPort: 5432
-  rbacDBUser: '{{ printf "%s_user" .Release.Name | replace "-" "_" }}'
-  rbacDBSecret: '{{ .Release.Name }}'
-  rbacDBUserPasswordKey: '{{ .Release.Name }}-db-user'
-
   # Keycloak (shared commons-keycloak deployment)
   keycloakBaseUrl: 'https://keycloak.{{ .Release.Namespace }}.openg2p.org'
-
-postgres-init:
-  enabled: true
-  postgresql:
-    host: '{{ .Values.global.postgresqlHost }}'
-    port: 5432
-    existingSecret: commons-postgresql
-    existingSecretPostgresPasswordKey: postgres-password
-  databases:
-    - name: '{{ tpl .Values.global.rbacDB $ }}'
-      user: '{{ tpl .Values.global.rbacDBUser $ }}'
-      secret: '{{ tpl .Values.global.rbacDBSecret $ }}'
-      secretUserPasswordKey: '{{ tpl .Values.global.rbacDBUserPasswordKey $ }}'
 
 image:
   registry: docker.io
