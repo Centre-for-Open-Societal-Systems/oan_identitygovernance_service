@@ -47,6 +47,7 @@ class CatalogueController(BaseController):
         if existing and is_managed(body.realm, body.client_id):
             raise RbacError("APP_EXISTS", "Application already registered in this realm", 409)
 
+        is_registry = body.kind == "registry"
         if existing:
             client_uuid = existing["id"]
             rep = {**existing, "rootUrl": body.admin_api_url}
@@ -58,13 +59,31 @@ class CatalogueController(BaseController):
                 "POST", f"/{body.realm}/clients", expect=(201,),
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
-                    "publicClient": False, "serviceAccountsEnabled": True, "standardFlowEnabled": False,
+                    "publicClient": is_registry, "serviceAccountsEnabled": not is_registry, "standardFlowEnabled": False,
                     "rootUrl": body.admin_api_url,
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
-        # A public client (an existing one may be) has no secret.
-        secret = (await keycloak.request("GET", f"/{body.realm}/clients/{client_uuid}/client-secret")).json().get("value")
+
+        secret: str | None = None
+        if not is_registry:
+            secret = (await keycloak.request("GET", f"/{body.realm}/clients/{client_uuid}/client-secret")).json().get("value")
+
+        client = await keycloak.find_client(body.realm, body.client_id)
+        try:
+            pushed, note = await self._push_credentials(client, body.realm, body.client_id, secret, p.token, is_registry)
+        except RbacError:
+            if not existing:
+                try:
+                    await keycloak.request("DELETE", f"/{body.realm}/clients/{client_uuid}", expect=(204, 404))
+                except RbacError:
+                    pass
+            else:
+                try:
+                    await keycloak.request("PUT", f"/{body.realm}/clients/{client_uuid}", json=existing)
+                except RbacError:
+                    pass
+            raise
 
         # The operator administers the application from now on: the role is created on its own client and granted to
         # them, so a token they log in with next carries it and the service maps it to its Frappe role of that name.
@@ -76,23 +95,21 @@ class CatalogueController(BaseController):
         save_app_kind(body.realm, body.client_id, body.kind)
         audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": body.admin_api_url, "kind": body.kind})
         client = await get_app(body.realm, body.client_id)
-        pushed, note = await self._push_credentials(client, body.realm, body.client_id, secret, p.token)
         return ok(ApplicationCreatedOut(
             **ApplicationOut.of(body.realm, client).model_dump(), client_secret=secret, credentials_pushed=pushed, credentials_note=note,
         ))
 
     @staticmethod
-    async def _push_credentials(client: dict, realm: str, client_id: str, secret: str | None, token: str) -> tuple[bool, str | None]:
-        """Best effort: the application exists in Keycloak either way, so a refusal is reported, not raised."""
-        if app_kind(realm, client_id) == "registry":
+    async def _push_credentials(
+        client: dict, realm: str, client_id: str, secret: str | None, token: str, is_registry: bool,
+    ) -> tuple[bool, str | None]:
+        """For services, require the admin API to accept credentials; registries need no secret or credential push."""
+        if is_registry:
             return False, "Registries take no credentials from RBAC."
         if not secret:
             return False, "The client is public and has no secret."
-        try:
-            async with ServiceAdapter(client, token) as svc:
-                await svc.set_credentials(realm, client_id, secret)
-        except RbacError as e:
-            return False, f"Set admin_client_id and admin_client_secret on the service's login option by hand: {e.message}"
+        async with ServiceAdapter(client, token) as svc:
+            await svc.set_credentials(realm, client_id, secret)
         return True, None
 
     async def list_applications(self, realm: str | None = None, kind: schemas.AppKind | None = None, _: Principal = Depends(require(VIEWER, OPERATOR))):

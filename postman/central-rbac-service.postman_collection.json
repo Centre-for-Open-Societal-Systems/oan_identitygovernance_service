@@ -1162,7 +1162,7 @@
     },
     {
       "key": "app_kind",
-      "value": "service"
+      "value": "registry"
     }
   ]
 }
