@@ -1,11 +1,9 @@
 """Lookups and the audit write shared by several controllers and services."""
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters import audit_manager
 from app.config import Settings
 from app.envelope import RbacError
 from app.keycloak import keycloak
-from app.models import AuditLog
 
 _config = Settings.get_config(strict=False)
 
@@ -43,6 +41,5 @@ async def get_app(realm: str, client_id: str) -> dict:
     return client
 
 
-def audit(db: AsyncSession, actor: str, action: str, target: str, before: dict | None = None, after: dict | None = None) -> None:
-    db.add(AuditLog(actor=actor, action=action, target=target, before=before, after=after))
+def audit(actor: str, action: str, target: str, before: dict | None = None, after: dict | None = None) -> None:
     audit_manager.emit(actor, action, target, before, after)

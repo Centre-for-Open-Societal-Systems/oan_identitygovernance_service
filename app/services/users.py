@@ -1,5 +1,4 @@
 """User writes shared by the single and bulk endpoints. Users live in Keycloak; nothing about a user is stored here."""
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.envelope import RbacError
 from app.keycloak import keycloak
@@ -21,7 +20,7 @@ async def _kc_role_reps(realm: str, client: dict, names: list[str]) -> list[dict
     return [by_name[n] for n in names]
 
 
-async def create_user(db: AsyncSession, actor: str, data: dict) -> UserOut:
+async def create_user(actor: str, data: dict) -> UserOut:
     """Section 4: validate, create in Keycloak, map roles, invite, audit."""
     realm = data["realm"]
     check_realm(realm)
@@ -50,20 +49,18 @@ async def create_user(db: AsyncSession, actor: str, data: dict) -> UserOut:
     if data.get("send_invite", True):
         await keycloak.request("PUT", f"/{realm}/users/{kc_id}/execute-actions-email", json=["UPDATE_PASSWORD", "VERIFY_EMAIL"])
 
-    audit(db, actor, "user.create", f"{realm}/{data['username']}", after={"keycloak_id": kc_id, "roles": [f"{c['clientId']}/{n}" for n, c in resolved]})
-    await db.commit()
+    audit(actor, "user.create", f"{realm}/{data['username']}", after={"keycloak_id": kc_id, "roles": [f"{c['clientId']}/{n}" for n, c in resolved]})
     return UserOut.of(await keycloak.get_user(realm, kc_id))
 
 
-async def set_status(db: AsyncSession, actor: str, realm: str, user_id: str, enabled: bool) -> UserOut:
+async def set_status(actor: str, realm: str, user_id: str, enabled: bool) -> UserOut:
     before = await keycloak.get_user(realm, user_id)
     await keycloak.request("PUT", f"/{realm}/users/{user_id}", json={"enabled": enabled})
-    audit(db, actor, "user.enable" if enabled else "user.disable", f"{realm}/{before.get('username')}", before={"enabled": before.get("enabled")}, after={"enabled": enabled})
-    await db.commit()
+    audit(actor, "user.enable" if enabled else "user.disable", f"{realm}/{before.get('username')}", before={"enabled": before.get("enabled")}, after={"enabled": enabled})
     return UserOut.of(await keycloak.get_user(realm, user_id))
 
 
-async def assign_role(db: AsyncSession, actor: str, realm: str, user_id: str, ref: dict, grant: bool) -> UserOut:
+async def assign_role(actor: str, realm: str, user_id: str, ref: dict, grant: bool) -> UserOut:
     user = await keycloak.get_user(realm, user_id)
     (name, client), = await _resolve_roles(realm, [ref])
     reps = await _kc_role_reps(realm, client, [name])
@@ -71,6 +68,5 @@ async def assign_role(db: AsyncSession, actor: str, realm: str, user_id: str, re
         await keycloak.add_client_roles(realm, user_id, client["id"], reps)
     else:
         await keycloak.request("DELETE", f"/{realm}/users/{user_id}/role-mappings/clients/{client['id']}", json=reps)
-    audit(db, actor, "user.role.grant" if grant else "user.role.revoke", f"{realm}/{user.get('username')}", after={"role": f"{client['clientId']}/{name}"})
-    await db.commit()
+    audit(actor, "user.role.grant" if grant else "user.role.revoke", f"{realm}/{user.get('username')}", after={"role": f"{client['clientId']}/{name}"})
     return UserOut.of(user)
