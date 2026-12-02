@@ -1,3 +1,5 @@
+from typing import get_args
+
 from fastapi import Depends
 from openg2p_fastapi_common.controller import BaseController
 
@@ -23,6 +25,7 @@ class CatalogueController(BaseController):
         super().__init__(**kwargs)
         self.router.tags += ["catalogue"]
         self.router.add_api_route("/realms/list", self.list_realms, methods=["GET"])
+        self.router.add_api_route("/applications/kinds", self.list_application_kinds, methods=["GET"])
         self.router.add_api_route("/applications/create", self.create_application, methods=["POST"])
         self.router.add_api_route("/applications/list", self.list_applications, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/disable", self.disable_application, methods=["POST"])
@@ -38,6 +41,9 @@ class CatalogueController(BaseController):
         return ok([{"name": r} for r in _config.managed_realms])
 
     # --- applications -----------------------------------------------------------
+    async def list_application_kinds(self, _: Principal = Depends(require(VIEWER, OPERATOR))):
+        """Supported application kinds (`service` and `registry`)."""
+        return ok([{"name": k} for k in get_args(schemas.AppKind)])
     async def create_application(self, body: schemas.ApplicationIn, p: Principal = Depends(require(OPERATOR))):
         """Section 3.1. Creates the service's client, or takes over an existing one: marks it as managed and sets its
         root URL to the admin API. The root URL also resolves the client's relative redirect URIs, so a client people

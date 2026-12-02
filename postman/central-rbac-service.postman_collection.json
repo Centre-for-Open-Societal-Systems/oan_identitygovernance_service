@@ -156,6 +156,37 @@
           ]
         },
         {
+          "name": "Application kinds",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/kinds"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));",
+                  "pm.test('kinds include service and registry', () => {",
+                  "  const names = j.response_body.map(x => x.name);",
+                  "  pm.expect(names).to.include('service');",
+                  "  pm.expect(names).to.include('registry');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Create application",
           "request": {
             "method": "POST",
