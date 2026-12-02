@@ -1,10 +1,8 @@
 from fastapi import Depends
 from openg2p_fastapi_common.controller import BaseController
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import schemas
 from app.auth import OPERATOR, VIEWER, Principal, require
-from app.db import get_session
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
 from app.schemas import UserOut
@@ -25,20 +23,21 @@ class UsersController(BaseController):
         self.router.add_api_route("/{user_id}/roles", self.user_roles, methods=["GET"])
         self.router.add_api_route("/{user_id}/disable", self.disable, methods=["POST"])
         self.router.add_api_route("/{user_id}/enable", self.enable, methods=["POST"])
+        self.router.add_api_route("/{user_id}/update", self.update_user, methods=["POST"])
+        self.router.add_api_route("/{user_id}/delete", self.delete_user, methods=["POST"])
         self.router.add_api_route("/{user_id}/roles/grant", self.grant, methods=["POST"])
         self.router.add_api_route("/{user_id}/roles/revoke", self.revoke, methods=["POST"])
 
-    async def create_user(self, body: schemas.UserIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
-        return ok(await users_svc.create_user(db, p.username, body.model_dump()))
+    async def create_user(self, body: schemas.UserIn, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.create_user(p.username, body.model_dump()))
 
-    async def bulk_create(self, body: schemas.BulkUsersIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
+    async def bulk_create(self, body: schemas.BulkUsersIn, p: Principal = Depends(require(OPERATOR))):
         """Per-row result; one bad row never aborts the rest. Re-running is safe (Keycloak 409 -> existing user)."""
         results = []
         for row in body.users:
             try:
-                results.append({"username": row.username, "status": "ok", "user": await users_svc.create_user(db, p.username, row.model_dump())})
+                results.append({"username": row.username, "status": "ok", "user": await users_svc.create_user(p.username, row.model_dump())})
             except RbacError as e:
-                await db.rollback()
                 results.append({"username": row.username, "status": "error", "error_code": e.code, "error": e.message})
         return ok(results)
 
@@ -56,14 +55,20 @@ class UsersController(BaseController):
                 out.append({"client_id": client["clientId"], "roles": sorted(r["name"] for r in held)})
         return ok(out)
 
-    async def disable(self, user_id: str, realm: str, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
-        return ok(await users_svc.set_status(db, p.username, realm, user_id, False))
+    async def disable(self, user_id: str, realm: str, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.set_status(p.username, realm, user_id, False))
 
-    async def enable(self, user_id: str, realm: str, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
-        return ok(await users_svc.set_status(db, p.username, realm, user_id, True))
+    async def enable(self, user_id: str, realm: str, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.set_status(p.username, realm, user_id, True))
 
-    async def grant(self, user_id: str, realm: str, body: schemas.RoleAssignIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
-        return ok(await users_svc.assign_role(db, p.username, realm, user_id, body.model_dump(), True))
+    async def update_user(self, user_id: str, realm: str, body: schemas.UserUpdateIn, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.update_user(p.username, realm, user_id, body.model_dump()))
 
-    async def revoke(self, user_id: str, realm: str, body: schemas.RoleAssignIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
-        return ok(await users_svc.assign_role(db, p.username, realm, user_id, body.model_dump(), False))
+    async def delete_user(self, user_id: str, realm: str, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.delete_user(p.username, realm, user_id))
+
+    async def grant(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), True))
+
+    async def revoke(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), False))

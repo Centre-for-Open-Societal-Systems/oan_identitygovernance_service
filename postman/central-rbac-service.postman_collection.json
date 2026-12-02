@@ -156,6 +156,37 @@
           ]
         },
         {
+          "name": "Application kinds",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/kinds"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));",
+                  "pm.test('kinds include service and registry', () => {",
+                  "  const names = j.response_body.map(x => x.name);",
+                  "  pm.expect(names).to.include('service');",
+                  "  pm.expect(names).to.include('registry');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Create application",
           "request": {
             "method": "POST",
@@ -172,7 +203,7 @@
             "url": "{{rbac_base_url}}/applications/create",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"realm\": \"{{kc_realm}}\",\n  \"client_id\": \"newman-app\",\n  \"description\": \"Created by the newman run\",\n  \"admin_api_url\": \"https://newman-app.invalid/v1/admin\"\n}"
+              "raw": "{\n  \"realm\": \"{{kc_realm}}\",\n  \"client_id\": \"newman-app\",\n  \"description\": \"Created by the newman run\",\n  \"admin_api_url\": \"https://newman-app.invalid/v1/admin\",\n  \"kind\": \"{{app_kind}}\"\n}"
             }
           },
           "event": [
@@ -184,7 +215,8 @@
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
                   "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));",
-                  "pm.test('admin API is the root URL', () => pm.expect(j.response_body.admin_api_url).to.eql('https://newman-app.invalid/v1/admin'));"
+                  "pm.test('admin API is the root URL', () => pm.expect(j.response_body.admin_api_url).to.eql('https://newman-app.invalid/v1/admin'));",
+                  "pm.test('kind matches app_kind', () => pm.expect(j.response_body.kind).to.eql(pm.variables.get('app_kind') || 'service'));"
                 ]
               }
             }
@@ -266,6 +298,34 @@
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
                   "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List applications (filtered by kind)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/list?realm={{kc_realm}}&kind={{app_kind}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));",
+                  "const expectedKind = pm.variables.get('app_kind') || 'service';",
+                  "pm.test('all returned apps match app_kind', () => pm.expect(j.response_body.every(x => x.kind === expectedKind)).to.be.true);"
                 ]
               }
             }
@@ -484,6 +544,188 @@
               }
             ],
             "url": "{{rbac_base_url}}/applications/{{kc_realm}}/newman-app/disable"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List unregistered applications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/unregistered?realm={{kc_realm}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/newman-app/update",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Updated by newman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Enable application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/newman-app/enable"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rbac_base_url}}/users/{{user_id}}/update?realm={{kc_realm}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Updated\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/users/{{user_id}}/delete?realm={{kc_realm}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/newman-app/delete"
           },
           "event": [
             {
@@ -781,6 +1023,32 @@
           ]
         },
         {
+          "name": "Clear the role's permissions in grievance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/{{grievance_client_id}}/roles/{{g_role_path}}/permissions/delete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Delete the role (service removes it and its Keycloak client role)",
           "request": {
             "method": "POST",
@@ -828,6 +1096,232 @@
                   "const j = pm.response.json();",
                   "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));",
                   "pm.test('not listed', () => pm.expect(j.response_body.map(x => x.name)).to.not.include(pm.environment.get('g_role_name')));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2b. Managed registry, through RBAC",
+      "item": [
+        {
+          "name": "Sync registries from IAM",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/sync-registries",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"realm\": \"{{kc_realm}}\",\n  \"admin_api_url\": \"{{iam_staff_base_url}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List registry roles",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/{{registry_client_id}}/roles/list"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create role in registry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/{{registry_client_id}}/roles/create",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"newman-registry-role\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set registry role permissions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/{{registry_client_id}}/roles/newman-registry-role/permissions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permissions\": [\n    {\n      \"resource\": \"farmer\",\n      \"action\": \"read\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read registry role permissions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/{{registry_client_id}}/roles/newman-registry-role/permissions"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Clear registry role permissions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/{{registry_client_id}}/roles/newman-registry-role/permissions/delete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete registry role",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/{{kc_realm}}/{{registry_client_id}}/roles/newman-registry-role/delete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
                 ]
               }
             }
@@ -1130,6 +1624,10 @@
     {
       "key": "rbac_base_url",
       "value": "http://localhost:8000"
+    },
+    {
+      "key": "app_kind",
+      "value": "registry"
     }
   ]
 }

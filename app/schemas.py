@@ -1,13 +1,23 @@
+from typing import Literal
+
 from pydantic import BaseModel, EmailStr, Field
 
 from app.services.common import app_kind
+
+AppKind = Literal["service", "registry"]
 
 
 class ApplicationIn(BaseModel):
     realm: str
     client_id: str = Field(pattern=r"^[A-Za-z0-9._-]+$")  # the Keycloak clientId, one per service
     description: str | None = None  # stored on the Keycloak client
-    admin_api_url: str  # the service's admin API, e.g. https://grievance-service.<domain>/v1/admin; the client's root URL
+    admin_api_url: str  # the service's or registry's admin API URL; stored as the client's root URL
+    kind: AppKind = "service"
+
+
+class ApplicationUpdateIn(BaseModel):
+    description: str | None = None
+    admin_api_url: str | None = None
 
 
 class RoleIn(BaseModel):
@@ -47,6 +57,13 @@ class BulkUsersIn(BaseModel):
     users: list[UserIn]
 
 
+class UserUpdateIn(BaseModel):
+    email: EmailStr | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    location_codes: list[str] | None = None
+
+
 class RoleAssignIn(RoleRef):
     pass
 
@@ -59,11 +76,12 @@ class ApplicationOut(BaseModel):
     admin_api_url: str | None
     description: str | None
     enabled: bool
-    kind: str = "service"  # "service" or "registry", from the `registry_applications` setting
+    kind: AppKind = "service"  # "service" or "registry", from applications.json or `registry_applications`
 
     @classmethod
     def of(cls, realm: str, client: dict):
-        return cls(kind=app_kind(realm, client["clientId"]), 
+        return cls(
+            kind=app_kind(realm, client["clientId"]),
             realm=realm, client_id=client["clientId"], admin_api_url=client.get("rootUrl") or None,
             description=client.get("description") or None, enabled=client.get("enabled", True),
         )
@@ -74,6 +92,28 @@ class ApplicationCreatedOut(ApplicationOut):
     client_secret_note: str = "Shown once. Not stored."
     credentials_pushed: bool = False  # the service accepted the client id and secret
     credentials_note: str | None = None  # why not, when it did not: set admin_client_id and admin_client_secret by hand
+
+
+class UnregisteredApplicationOut(BaseModel):
+    """A Keycloak client not yet managed by central RBAC."""
+
+    realm: str
+    client_id: str
+    admin_api_url: str | None = None
+    description: str | None = None
+    enabled: bool = True
+    suggested_kind: AppKind | None = None
+
+
+class SyncRegistriesIn(BaseModel):
+    admin_api_url: str
+    realm: str | None = None
+
+
+class SyncRegistriesOut(BaseModel):
+    synced: list[ApplicationOut]
+    already_managed: list[str]
+    skipped: list[str]
 
 
 class RoleOut(BaseModel):
