@@ -8,6 +8,7 @@ dependencies = [
   "pydantic[email]>=2.8",
   "httpx>=0.27",
   "pyjwt[crypto]>=2.9",
+  "greenlet>=3.0",
 ]
 
 [tool.setuptools.packages.find]
