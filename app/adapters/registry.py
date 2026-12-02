@@ -30,9 +30,15 @@ class RegistryAdapter:
             raise RbacError("NO_ADMIN_API", f"Application {client['clientId']} has no admin API URL (root URL)", 409)
         self._client_id = client["clientId"]
         self._base_url = client["rootUrl"].rstrip("/")
+        csrf = str(uuid4())
         self._http = httpx.AsyncClient(
             base_url=self._base_url,
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrf,
+            },
+            cookies={"X-CSRF-Token": csrf},
             timeout=_config.http_timeout,
         )
         self._app_id_cache: str | None = None
