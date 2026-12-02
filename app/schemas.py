@@ -1,6 +1,10 @@
+from typing import Literal
+
 from pydantic import BaseModel, EmailStr, Field
 
 from app.services.common import app_kind
+
+AppKind = Literal["service", "registry"]
 
 
 class ApplicationIn(BaseModel):
@@ -8,6 +12,7 @@ class ApplicationIn(BaseModel):
     client_id: str = Field(pattern=r"^[A-Za-z0-9._-]+$")  # the Keycloak clientId, one per service
     description: str | None = None  # stored on the Keycloak client
     admin_api_url: str  # the service's admin API, e.g. https://grievance-service.<domain>/v1/admin; the client's root URL
+    kind: AppKind = "service"
 
 
 class RoleIn(BaseModel):
@@ -59,11 +64,12 @@ class ApplicationOut(BaseModel):
     admin_api_url: str | None
     description: str | None
     enabled: bool
-    kind: str = "service"  # "service" or "registry", from the `registry_applications` setting
+    kind: AppKind = "service"  # "service" or "registry", from the client attribute or `registry_applications`
 
     @classmethod
     def of(cls, realm: str, client: dict):
-        return cls(kind=app_kind(realm, client["clientId"]), 
+        return cls(
+            kind=app_kind(realm, client["clientId"], client),
             realm=realm, client_id=client["clientId"], admin_api_url=client.get("rootUrl") or None,
             description=client.get("description") or None, enabled=client.get("enabled", True),
         )

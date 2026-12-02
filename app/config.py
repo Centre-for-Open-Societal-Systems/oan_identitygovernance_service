@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     managed_realms: list[str] = ["staff"]
     # Applications that are registries (IAM staff portal contract), as "realm/client_id". Every other application is a service.
     registry_applications: list[str] = []
+    # Path to the JSON config file storing "<realm>/<client_id>": "service" | "registry".
+    applications_config_path: str = "applications.json"
     # OpenG2P Audit Manager: audit entries are also sent there when enabled and the URL is set.
     audit_enabled: bool = True
     audit_manager_url: str | None = None
