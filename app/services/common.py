@@ -10,9 +10,6 @@ from app.keycloak import keycloak
 
 _config = Settings.get_config(strict=False)
 
-# Client attribute marking a Keycloak client as an application RBAC manages. Its root URL is the service's admin API.
-MANAGED_ATTRIBUTE = "rbac.managed"
-
 
 def check_realm(realm: str) -> str:
     if realm not in _config.managed_realms:
@@ -48,21 +45,23 @@ def app_kind(realm: str, client_id: str) -> str:
     return "registry" if f"{realm}/{client_id}" in _config.registry_applications else "service"
 
 
-def is_managed(client: dict) -> bool:
-    return (client.get("attributes") or {}).get(MANAGED_ATTRIBUTE) == "true"
+def is_managed(realm: str, client_id: str) -> bool:
+    key = f"{realm}/{client_id}"
+    return key in _load_app_kinds() or key in _config.registry_applications
 
 
 async def managed_clients(realm: str) -> list[dict]:
-    """The realm's clients marked as applications, read live."""
+    """The realm's clients registered in applications.json (or registry_applications), read live."""
+    app_kinds = _load_app_kinds()
     clients = (await keycloak.request("GET", f"/{realm}/clients", params={"max": 1000})).json()
-    return [c for c in clients if is_managed(c)]
+    return [c for c in clients if f"{realm}/{c['clientId']}" in app_kinds or f"{realm}/{c['clientId']}" in _config.registry_applications]
 
 
 async def get_app(realm: str, client_id: str) -> dict:
     """The application's Keycloak client (uuid, enabled, description, rootUrl = admin API), read live."""
     check_realm(realm)
     client = await keycloak.find_client(realm, client_id)
-    if not client or not is_managed(client):
+    if not client or not is_managed(realm, client_id):
         raise RbacError("APP_NOT_FOUND", f"Application {client_id} not found in realm {realm}", 404)
     return client
 

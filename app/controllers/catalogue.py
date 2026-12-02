@@ -8,7 +8,7 @@ from app.config import Settings
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
 from app.schemas import ApplicationCreatedOut, ApplicationOut, RoleOut
-from app.services.common import MANAGED_ATTRIBUTE, app_kind, audit, check_realm, get_app, managed_clients, save_app_kind
+from app.services.common import app_kind, audit, check_realm, get_app, is_managed, managed_clients, save_app_kind
 
 _config = Settings.get_config(strict=False)
 CENTRAL_ADMIN_ROLE = "OAN Administrator"
@@ -44,16 +44,12 @@ class CatalogueController(BaseController):
         log in through must not be registered. The client secret is returned once and never stored."""
         check_realm(body.realm)
         existing = await keycloak.find_client(body.realm, body.client_id)
-        if existing and (existing.get("attributes") or {}).get(MANAGED_ATTRIBUTE) == "true":
+        if existing and is_managed(body.realm, body.client_id):
             raise RbacError("APP_EXISTS", "Application already registered in this realm", 409)
 
         if existing:
             client_uuid = existing["id"]
-            rep = {
-                **existing,
-                "rootUrl": body.admin_api_url,
-                "attributes": {**(existing.get("attributes") or {}), MANAGED_ATTRIBUTE: "true"},
-            }
+            rep = {**existing, "rootUrl": body.admin_api_url}
             if body.description is not None:
                 rep["description"] = body.description
             await keycloak.request("PUT", f"/{body.realm}/clients/{client_uuid}", json=rep)
@@ -63,7 +59,7 @@ class CatalogueController(BaseController):
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
                     "publicClient": False, "serviceAccountsEnabled": True, "standardFlowEnabled": False,
-                    "rootUrl": body.admin_api_url, "attributes": {MANAGED_ATTRIBUTE: "true"},
+                    "rootUrl": body.admin_api_url,
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
