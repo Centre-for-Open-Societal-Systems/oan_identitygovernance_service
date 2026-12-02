@@ -34,3 +34,11 @@ class Settings(BaseSettings):
     http_timeout: float = 15.0
     # Realms whose clients and users RBAC manages; the service account needs realm-management roles in each.
     managed_realms: list[str] = ["staff"]
+    # Applications that are registries (IAM staff portal contract), as "realm/client_id". Every other application is a service.
+    registry_applications: list[str] = []
+    # OpenG2P Audit Manager: audit entries are also sent there when enabled and the URL is set.
+    audit_enabled: bool = True
+    audit_manager_url: str | None = None
+    audit_timeout_seconds: float = 2.0
+    audit_source: str = "/openg2p/central-rbac"
+    audit_module: str = "central-rbac"

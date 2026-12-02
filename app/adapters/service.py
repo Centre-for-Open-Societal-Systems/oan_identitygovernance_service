@@ -13,10 +13,11 @@ class ServiceAdapter:
     service prefix; a permission is a (doctype, right) pair, e.g. ("Farmer", "read"). Responses carry the payload in `data`.
 
     POST  /roles {role}                                  create
+    PUT   /credentials {realm, client_id, client_secret}  set the service's Keycloak admin client; needs write on OAN IAM Service
     DELETE /permissions {role, doctype, permlevel}       remove one rule; a role with rules cannot be deleted
     DELETE /roles/{role}                                 delete
-    GET  /permissions?role=                             rows with a 0/1 per right
-    PUT   /permissions {role, doctype, permissions: {right: bool}}
+    GET  /permissions?role=&doctype=                    rows (one per role, level) with a 0/1 per right
+    PUT   /permissions {role, doctype, permlevel, permissions: {right: bool}}
 
     Called with the operator's own token: the service sees the operator, and its doctype permissions decide.
     Use as `async with ServiceAdapter(client, p.token) as svc:`.
@@ -44,6 +45,10 @@ class ServiceAdapter:
             raise RbacError("SERVICE_ERROR", f"{method} {path} -> {r.status_code}: {r.text[:300]}", 502)
         return r.json() if r.content else {}
 
+    async def set_credentials(self, realm: str, client_id: str, client_secret: str) -> None:
+        """Hand the application's own Keycloak client to the service as its admin client, so it can mirror roles into Keycloak."""
+        await self.request("PUT", "/credentials", json={"realm": realm, "client_id": client_id, "client_secret": client_secret})
+
     async def create_role(self, name: str) -> None:
         await self.request("POST", "/roles", json={"role": name})
 
@@ -55,20 +60,22 @@ class ServiceAdapter:
                 await self.request("DELETE", "/permissions", params={"role": name, "doctype": r["doctype"], "permlevel": r.get("permlevel") or 0})
         await self.request("DELETE", f"/roles/{name}")
 
-    async def get_permissions(self, name: str) -> list[dict]:
-        rows = (await self.request("GET", "/permissions", params={"role": name})).get("data") or []
+    async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
+        """Unconditional rules of the role, one pair per granted right and permission level; `doctype` filters in the service."""
+        params = {"role": name, **({"doctype": doctype} if doctype else {})}
+        rows = (await self.request("GET", "/permissions", params=params)).get("data") or []
         return [
-            {"resource": r["doctype"], "action": right}
+            {"resource": r["doctype"], "action": right, "permlevel": r.get("permlevel") or 0}
             for r in rows
-            if r.get("active", True) and not r.get("permlevel") and not r.get("if_owner")
+            if r.get("active", True) and not r.get("if_owner")
             for right in _RIGHTS
             if r.get(right)
         ]
 
     async def set_permissions(self, name: str, pairs: list[dict]) -> None:
-        """Grant `pairs` and revoke every other right the role holds on those doctypes or on any it holds today."""
-        wanted = {(p["resource"], p["action"]) for p in pairs}
-        current = {(p["resource"], p["action"]) for p in await self.get_permissions(name)}
-        for doctype in sorted({d for d, _ in wanted | current}):
-            rights = {a: (doctype, a) in wanted for a in _RIGHTS if (doctype, a) in wanted | current}
-            await self.request("PUT", "/permissions", json={"role": name, "doctype": doctype, "permissions": rights})
+        """Grant `pairs` and revoke every other right the role holds on those (doctype, level) rules or on any it holds today."""
+        wanted = {(p["resource"], p.get("permlevel") or 0, p["action"]) for p in pairs}
+        current = {(p["resource"], p.get("permlevel") or 0, p["action"]) for p in await self.get_permissions(name)}
+        for doctype, level in sorted({(d, l) for d, l, _ in wanted | current}):
+            rights = {a: (doctype, level, a) in wanted for a in _RIGHTS if (doctype, level, a) in wanted | current}
+            await self.request("PUT", "/permissions", json={"role": name, "doctype": doctype, "permlevel": level, "permissions": rights})

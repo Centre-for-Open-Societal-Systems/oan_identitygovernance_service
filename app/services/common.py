@@ -1,6 +1,7 @@
 """Lookups and the audit write shared by several controllers and services."""
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters import audit_manager
 from app.config import Settings
 from app.envelope import RbacError
 from app.keycloak import keycloak
@@ -16,6 +17,11 @@ def check_realm(realm: str) -> str:
     if realm not in _config.managed_realms:
         raise RbacError("REALM_NOT_MANAGED", f"Realm {realm} is not managed by RBAC", 404)
     return realm
+
+
+def app_kind(realm: str, client_id: str) -> str:
+    """"registry" when listed in `registry_applications`, else "service"."""
+    return "registry" if f"{realm}/{client_id}" in _config.registry_applications else "service"
 
 
 def is_managed(client: dict) -> bool:
@@ -39,3 +45,4 @@ async def get_app(realm: str, client_id: str) -> dict:
 
 def audit(db: AsyncSession, actor: str, action: str, target: str, before: dict | None = None, after: dict | None = None) -> None:
     db.add(AuditLog(actor=actor, action=action, target=target, before=before, after=after))
+    audit_manager.emit(actor, action, target, before, after)
