@@ -32,7 +32,20 @@ image:
   pullPolicy: Always
   pullSecrets: []
 
-replicaCount: 1
+replicaCount: 1  # ignored while autoscaling is enabled
+revisionHistoryLimit: 3
+terminationGracePeriodSeconds: 30
+strategy: {}
+
+# HorizontalPodAutoscaler. The service keeps no state in the pod, so it scales out freely. CPU utilisation is
+# measured against resources.requests.cpu, which must be set.
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPU: 80
+  targetMemory: null
+  behavior: {}
 containerPort: 8000
 
 # The Keycloak client `central-rbac` is registered by hand in the master realm
@@ -53,6 +66,7 @@ envVars:
   RBAC_MANAGED_REALMS: '["staff"]'
   # Applications that are registries, as "realm/client_id" (JSON list). All others are services.
   RBAC_REGISTRY_APPLICATIONS: '[]'
+  RBAC_APPLICATIONS_CONFIG_PATH: /data/applications.json
   # OpenG2P Audit Manager: emission needs both set; on by default. Audit Manager is installed once per environment by commons-services.
   RBAC_AUDIT_ENABLED: 'true'
   RBAC_AUDIT_MANAGER_URL: 'http://commons-services-auditmanager:80'
@@ -69,6 +83,16 @@ envVars:
 # Extra env vars as raw valueFrom blocks, e.g. envVarsFrom.FOO: {secretKeyRef: {...}}
 envVarsFrom: {}
 
+# Seeded "<realm>/<client_id>": "service" | "registry" map written to /data/applications.json on startup if absent.
+applications:
+  staff/farmer-registry-staff-portal: registry
+  staff/livestock-registry-staff-portal: registry
+  staff/cropsown-registry-staff-portal: registry
+  staff/da-registry-staff-portal: registry
+  staff/grievance-service: service
+  staff/da-services-backend: service
+  staff/a2c-service: service
+
 command: []
 args: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8000']
 
@@ -79,6 +103,7 @@ service:
 serviceAccount:
   create: true
   name: ''
+  automountServiceAccountToken: false
 
 commonLabels: {}
 commonAnnotations: {}
@@ -96,10 +121,22 @@ podSecurityContext:
   enabled: true
   runAsNonRoot: true
   fsGroup: 1001
+  seccompProfile:
+    type: RuntimeDefault
 containerSecurityContext:
   enabled: true
   allowPrivilegeEscalation: false
   runAsUser: 1001
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# PodDisruptionBudget (disabled by default; enable when running 2+ replicas)
+pdb:
+  enabled: false
+  minAvailable: 1
+  maxUnavailable: ''
 
 startupProbe:
   enabled: true
@@ -118,6 +155,14 @@ readinessProbe:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+topologySpreadConstraints: []
+
+# NetworkPolicy (disabled by default; enable and add egress rules for Postgres, Keycloak, Audit Manager, and managed services)
+networkPolicy:
+  enabled: false
+  allowExternalIngress: true
+  extraIngress: []
+  extraEgress: []
 
 istio:
   enabled: true

@@ -7,7 +7,15 @@ metadata:
   annotations: {{- include "common.tplvalues.render" (dict "value" .Values.commonAnnotations "context" $) | nindent 4 }}
   {{- end }}
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.revisionHistoryLimit) }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  {{- end }}
+  {{- if .Values.strategy }}
+  strategy: {{- include "common.tplvalues.render" (dict "value" .Values.strategy "context" $) | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels: {{- include "common.labels.matchLabels" (dict "customLabels" .Values.podLabels "context" $) | nindent 6 }}
   template:
@@ -18,6 +26,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "rbac.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
       {{- include "rbac.imagePullSecrets" . | nindent 6 }}
       {{- if .Values.affinity }}
       affinity: {{- include "common.tplvalues.render" (dict "value" .Values.affinity "context" $) | nindent 8 }}
@@ -27,6 +36,12 @@ spec:
       {{- end }}
       {{- if .Values.tolerations }}
       tolerations: {{- include "common.tplvalues.render" (dict "value" .Values.tolerations "context" $) | nindent 8 }}
+      {{- end }}
+      {{- if .Values.topologySpreadConstraints }}
+      topologySpreadConstraints: {{- include "common.tplvalues.render" (dict "value" .Values.topologySpreadConstraints "context" $) | nindent 8 }}
+      {{- end }}
+      {{- if not (kindIs "invalid" .Values.terminationGracePeriodSeconds) }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       {{- end }}
       {{- if and .Values.podSecurityContext .Values.podSecurityContext.enabled }}
       securityContext: {{- include "common.tplvalues.render" (dict "value" (omit .Values.podSecurityContext "enabled") "context" $) | nindent 8 }}
@@ -80,3 +95,40 @@ spec:
           {{- if and .Values.readinessProbe .Values.readinessProbe.enabled }}
           readinessProbe: {{- include "common.tplvalues.render" (dict "value" (omit .Values.readinessProbe "enabled") "context" $) | nindent 12 }}
           {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            {{- if .Values.applications }}
+            - name: applications-seed
+              mountPath: /etc/rbac
+              readOnly: true
+            {{- end }}
+            {{- if and .Values.containerSecurityContext .Values.containerSecurityContext.enabled .Values.containerSecurityContext.readOnlyRootFilesystem }}
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+      {{- if .Values.applications }}
+      initContainers:
+        - name: seed-applications
+          image: {{ include "common.images.image" (dict "imageRoot" .Values.image "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ['sh', '-c', 'if [ ! -f /data/applications.json ]; then cp /etc/rbac/applications.json /data/applications.json; fi']
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: applications-seed
+              mountPath: /etc/rbac
+              readOnly: true
+      {{- end }}
+      volumes:
+        - name: data
+          emptyDir: {}
+        {{- if .Values.applications }}
+        - name: applications-seed
+          configMap:
+            name: {{ include "common.names.fullname" . }}-applications
+        {{- end }}
+        {{- if and .Values.containerSecurityContext .Values.containerSecurityContext.enabled .Values.containerSecurityContext.readOnlyRootFilesystem }}
+        - name: tmp
+          emptyDir: {}
+        {{- end }}
