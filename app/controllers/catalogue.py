@@ -2,6 +2,7 @@ from fastapi import Depends
 from openg2p_fastapi_common.controller import BaseController
 
 from app import schemas
+from app.adapters.registry import RegistryAdapter
 from app.adapters.service import ServiceAdapter
 from app.auth import OPERATOR, VIEWER, Principal, require
 from app.config import Settings
@@ -127,6 +128,12 @@ class CatalogueController(BaseController):
         return ok(ApplicationOut.of(realm, {**client, "enabled": False}))
 
     # --- roles ------------------------------------------------------------------
+    @staticmethod
+    def _adapter(realm: str, client: dict, token: str):
+        if app_kind(realm, client["clientId"]) == "registry":
+            return RegistryAdapter(client, token)
+        return ServiceAdapter(client, token)
+
     async def list_roles(self, realm: str, client_id: str, _: Principal = Depends(require(VIEWER, OPERATOR))):
         """The client roles of the application in Keycloak, whoever created them."""
         client = await get_app(realm, client_id)
@@ -134,12 +141,14 @@ class CatalogueController(BaseController):
         return ok([RoleOut(client_id=client_id, name=r["name"], description=r.get("description")) for r in reps])
 
     async def create_role(self, realm: str, client_id: str, body: schemas.RoleIn, p: Principal = Depends(require(OPERATOR))):
-        """Section 3.2: the service creates the role and its Keycloak client role; the result is read back from Keycloak."""
+        """Section 3.2: the service/registry creates the role; registries also mirror the role into Keycloak."""
         client = await get_app(realm, client_id)
         if not client.get("enabled", True):
             raise RbacError("APP_NOT_ACTIVE", "Application is disabled in Keycloak", 409)
-        async with ServiceAdapter(client, p.token) as svc:
+        async with self._adapter(realm, client, p.token) as svc:
             await svc.create_role(body.name)
+        if app_kind(realm, client_id) == "registry":
+            await keycloak.create_client_role(realm, client["id"], body.name)
         audit(p.username, "role.create", f"{realm}/{client_id}/{body.name}")
         rep = next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == body.name), None)
         if not rep:
@@ -152,22 +161,27 @@ class CatalogueController(BaseController):
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
 
     async def delete_role(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(OPERATOR))):
-        """The service deletes the role and its Keycloak client role."""
-        async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
+        """The service/registry deletes the role and its Keycloak client role."""
+        client = await get_app(realm, client_id)
+        async with self._adapter(realm, client, p.token) as svc:
             await svc.delete_role(name)
+        if app_kind(realm, client_id) == "registry":
+            await keycloak.request("DELETE", f"/{realm}/clients/{client['id']}/roles/{name}", expect=(204, 404))
         audit(p.username, "role.delete", f"{realm}/{client_id}/{name}")
         return ok({"client_id": client_id, "name": name})
 
     async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(VIEWER, OPERATOR))):
-        """Read live from the managed service; `resource` limits it to one doctype."""
-        async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
+        """Read live from the managed service or registry; `resource` limits it to one doctype/resource."""
+        client = await get_app(realm, client_id)
+        async with self._adapter(realm, client, p.token) as svc:
             return ok(await svc.get_permissions(name, resource))
 
     async def set_role_permissions(self, realm: str, client_id: str, name: str, body: schemas.RolePermissionsIn, p: Principal = Depends(require(OPERATOR))):
-        """Section 3.3: the service decides what may be granted and is the source of truth for what is."""
+        """Section 3.3: the service/registry decides what may be granted and is the source of truth for what is."""
         pairs = sorted({(x.resource, x.action, x.permlevel) for x in body.permissions})
         wanted = [{"resource": r, "action": a, "permlevel": l} for r, a, l in pairs]
-        async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
+        client = await get_app(realm, client_id)
+        async with self._adapter(realm, client, p.token) as svc:
             before = await svc.get_permissions(name)
             await svc.set_permissions(name, wanted)
         audit(p.username, "role.permissions.set", f"{realm}/{client_id}/{name}", before={"count": len(before)}, after={"permissions": pairs})
