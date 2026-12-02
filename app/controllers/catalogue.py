@@ -1,12 +1,10 @@
 from fastapi import Depends
 from openg2p_fastapi_common.controller import BaseController
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import schemas
 from app.adapters.service import ServiceAdapter
 from app.auth import OPERATOR, VIEWER, Principal, require
 from app.config import Settings
-from app.db import get_session
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
 from app.schemas import ApplicationCreatedOut, ApplicationOut, RoleOut
@@ -40,7 +38,7 @@ class CatalogueController(BaseController):
         return ok([{"name": r} for r in _config.managed_realms])
 
     # --- applications -----------------------------------------------------------
-    async def create_application(self, body: schemas.ApplicationIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
+    async def create_application(self, body: schemas.ApplicationIn, p: Principal = Depends(require(OPERATOR))):
         """Section 3.1. Creates the service's client, or takes over an existing one: marks it as managed and sets its
         root URL to the admin API. The root URL also resolves the client's relative redirect URIs, so a client people
         log in through must not be registered. The client secret is returned once and never stored."""
@@ -80,8 +78,7 @@ class CatalogueController(BaseController):
             await keycloak.add_client_roles(body.realm, p.sub, client_uuid, [role])
 
         save_app_kind(body.realm, body.client_id, body.kind)
-        audit(db, p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": body.admin_api_url, "kind": body.kind})
-        await db.commit()
+        audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": body.admin_api_url, "kind": body.kind})
         client = await get_app(body.realm, body.client_id)
         pushed, note = await self._push_credentials(client, body.realm, body.client_id, secret, p.token)
         return ok(ApplicationCreatedOut(
@@ -109,12 +106,11 @@ class CatalogueController(BaseController):
             apps = [a for a in apps if a.kind == kind]
         return ok(apps)
 
-    async def disable_application(self, realm: str, client_id: str, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
+    async def disable_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
         """Disabling the Keycloak client is the enforcement: no token can be issued for it."""
         client = await get_app(realm, client_id)
         await keycloak.request("PUT", f"/{realm}/clients/{client['id']}", json={**client, "enabled": False})
-        audit(db, p.username, "application.disable", f"{realm}/{client_id}", before={"enabled": client.get("enabled", True)}, after={"enabled": False})
-        await db.commit()
+        audit(p.username, "application.disable", f"{realm}/{client_id}", before={"enabled": client.get("enabled", True)}, after={"enabled": False})
         return ok(ApplicationOut.of(realm, {**client, "enabled": False}))
 
     # --- roles ------------------------------------------------------------------
@@ -124,15 +120,14 @@ class CatalogueController(BaseController):
         reps = await keycloak.list_client_roles(realm, client["id"])
         return ok([RoleOut(client_id=client_id, name=r["name"], description=r.get("description")) for r in reps])
 
-    async def create_role(self, realm: str, client_id: str, body: schemas.RoleIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
+    async def create_role(self, realm: str, client_id: str, body: schemas.RoleIn, p: Principal = Depends(require(OPERATOR))):
         """Section 3.2: the service creates the role and its Keycloak client role; the result is read back from Keycloak."""
         client = await get_app(realm, client_id)
         if not client.get("enabled", True):
             raise RbacError("APP_NOT_ACTIVE", "Application is disabled in Keycloak", 409)
         async with ServiceAdapter(client, p.token) as svc:
             await svc.create_role(body.name)
-        audit(db, p.username, "role.create", f"{realm}/{client_id}/{body.name}")
-        await db.commit()
+        audit(p.username, "role.create", f"{realm}/{client_id}/{body.name}")
         rep = next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == body.name), None)
         if not rep:
             raise RbacError(
@@ -143,12 +138,11 @@ class CatalogueController(BaseController):
             )
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
 
-    async def delete_role(self, realm: str, client_id: str, name: str, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
+    async def delete_role(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(OPERATOR))):
         """The service deletes the role and its Keycloak client role."""
         async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
             await svc.delete_role(name)
-        audit(db, p.username, "role.delete", f"{realm}/{client_id}/{name}")
-        await db.commit()
+        audit(p.username, "role.delete", f"{realm}/{client_id}/{name}")
         return ok({"client_id": client_id, "name": name})
 
     async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(VIEWER, OPERATOR))):
@@ -156,13 +150,12 @@ class CatalogueController(BaseController):
         async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
             return ok(await svc.get_permissions(name, resource))
 
-    async def set_role_permissions(self, realm: str, client_id: str, name: str, body: schemas.RolePermissionsIn, db: AsyncSession = Depends(get_session), p: Principal = Depends(require(OPERATOR))):
+    async def set_role_permissions(self, realm: str, client_id: str, name: str, body: schemas.RolePermissionsIn, p: Principal = Depends(require(OPERATOR))):
         """Section 3.3: the service decides what may be granted and is the source of truth for what is."""
         pairs = sorted({(x.resource, x.action, x.permlevel) for x in body.permissions})
         wanted = [{"resource": r, "action": a, "permlevel": l} for r, a, l in pairs]
         async with ServiceAdapter(await get_app(realm, client_id), p.token) as svc:
             before = await svc.get_permissions(name)
             await svc.set_permissions(name, wanted)
-        audit(db, p.username, "role.permissions.set", f"{realm}/{client_id}/{name}", before={"count": len(before)}, after={"permissions": pairs})
-        await db.commit()
+        audit(p.username, "role.permissions.set", f"{realm}/{client_id}/{name}", before={"count": len(before)}, after={"permissions": pairs})
         return ok(wanted)
