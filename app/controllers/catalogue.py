@@ -8,7 +8,7 @@ from app.config import Settings
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
 from app.schemas import ApplicationCreatedOut, ApplicationOut, RoleOut
-from app.services.common import KIND_ATTRIBUTE, MANAGED_ATTRIBUTE, app_kind, audit, check_realm, get_app, managed_clients, save_app_kind
+from app.services.common import MANAGED_ATTRIBUTE, app_kind, audit, check_realm, get_app, managed_clients, save_app_kind
 
 _config = Settings.get_config(strict=False)
 CENTRAL_ADMIN_ROLE = "OAN Administrator"
@@ -52,7 +52,7 @@ class CatalogueController(BaseController):
             rep = {
                 **existing,
                 "rootUrl": body.admin_api_url,
-                "attributes": {**(existing.get("attributes") or {}), MANAGED_ATTRIBUTE: "true", KIND_ATTRIBUTE: body.kind},
+                "attributes": {**(existing.get("attributes") or {}), MANAGED_ATTRIBUTE: "true"},
             }
             if body.description is not None:
                 rep["description"] = body.description
@@ -63,7 +63,7 @@ class CatalogueController(BaseController):
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
                     "publicClient": False, "serviceAccountsEnabled": True, "standardFlowEnabled": False,
-                    "rootUrl": body.admin_api_url, "attributes": {MANAGED_ATTRIBUTE: "true", KIND_ATTRIBUTE: body.kind},
+                    "rootUrl": body.admin_api_url, "attributes": {MANAGED_ATTRIBUTE: "true"},
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
@@ -88,7 +88,7 @@ class CatalogueController(BaseController):
     @staticmethod
     async def _push_credentials(client: dict, realm: str, client_id: str, secret: str | None, token: str) -> tuple[bool, str | None]:
         """Best effort: the application exists in Keycloak either way, so a refusal is reported, not raised."""
-        if app_kind(realm, client_id, client) == "registry":
+        if app_kind(realm, client_id) == "registry":
             return False, "Registries take no credentials from RBAC."
         if not secret:
             return False, "The client is public and has no secret."
