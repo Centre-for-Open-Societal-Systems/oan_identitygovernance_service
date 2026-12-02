@@ -3,7 +3,7 @@ from openg2p_fastapi_common.controller import BaseController
 
 from app import schemas
 from app.adapters.registry import RegistryAdapter
-from app.adapters.service import ServiceAdapter
+from app.adapters.service import ServiceAdapter, _service_admin_url
 from app.auth import OPERATOR, VIEWER, Principal, require
 from app.config import Settings
 from app.envelope import RbacError, ok
@@ -55,12 +55,13 @@ class CatalogueController(BaseController):
             raise RbacError("APP_EXISTS", "Application already registered in this realm", 409)
 
         is_registry = body.kind == "registry"
+        admin_api_url = body.admin_api_url.rstrip("/") if is_registry else _service_admin_url(body.admin_api_url)
         if is_registry:
-            async with RegistryAdapter({"clientId": body.client_id, "rootUrl": body.admin_api_url}, p.token) as reg:
+            async with RegistryAdapter({"clientId": body.client_id, "rootUrl": admin_api_url}, p.token) as reg:
                 await reg.ensure_application(description=body.description)
         if existing:
             client_uuid = existing["id"]
-            rep = {**existing, "rootUrl": body.admin_api_url}
+            rep = {**existing, "rootUrl": admin_api_url}
             if body.description is not None:
                 rep["description"] = body.description
             await keycloak.request("PUT", f"/{body.realm}/clients/{client_uuid}", json=rep)
@@ -70,7 +71,7 @@ class CatalogueController(BaseController):
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
                     "publicClient": is_registry, "serviceAccountsEnabled": not is_registry, "standardFlowEnabled": False,
-                    "rootUrl": body.admin_api_url,
+                    "rootUrl": admin_api_url,
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
@@ -103,7 +104,7 @@ class CatalogueController(BaseController):
                 await keycloak.add_client_roles(body.realm, p.sub, client_uuid, [role])
 
         save_app_kind(body.realm, body.client_id, body.kind)
-        audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": body.admin_api_url, "kind": body.kind})
+        audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": admin_api_url, "kind": body.kind})
         client = await get_app(body.realm, body.client_id)
         return ok(ApplicationCreatedOut(
             **ApplicationOut.of(body.realm, client).model_dump(), client_secret=secret, credentials_pushed=pushed, credentials_note=note,
@@ -214,7 +215,7 @@ class CatalogueController(BaseController):
         client = await get_app(realm, client_id)
         rep = {**client}
         if body.admin_api_url is not None:
-            rep["rootUrl"] = body.admin_api_url
+            rep["rootUrl"] = body.admin_api_url.rstrip("/") if app_kind(realm, client_id) == "registry" else _service_admin_url(body.admin_api_url)
         if body.description is not None:
             rep["description"] = body.description
         if app_kind(realm, client_id) == "registry" and body.description is not None:

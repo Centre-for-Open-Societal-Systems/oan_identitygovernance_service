@@ -8,6 +8,11 @@ _config = Settings.get_config(strict=False)
 _RIGHTS = ("select", "read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email", "report", "import", "export", "share")
 
 
+def _service_admin_url(url: str) -> str:
+    base = url.rstrip("/")
+    return base if base.endswith("/v1/admin") else f"{base}/v1/admin"
+
+
 class ServiceAdapter:
     """The admin API of `oan_auth_service` (/v1/admin on any oan_* site). Roles are Frappe roles named with the
     service prefix; a permission is a (doctype, right) pair, e.g. ("Farmer", "read"). Responses carry the payload in `data`.
@@ -28,7 +33,7 @@ class ServiceAdapter:
         if not client.get("rootUrl"):
             raise RbacError("NO_ADMIN_API", f"Application {client['clientId']} has no admin API URL (root URL)", 409)
         headers = {"Authorization": f"Bearer {token}"}
-        self._http = httpx.AsyncClient(base_url=client["rootUrl"].rstrip("/"), headers=headers, timeout=_config.http_timeout)
+        self._http = httpx.AsyncClient(base_url=_service_admin_url(client["rootUrl"]), headers=headers, timeout=_config.http_timeout)
 
     async def __aenter__(self) -> "ServiceAdapter":
         return self
