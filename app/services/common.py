@@ -12,8 +12,6 @@ _config = Settings.get_config(strict=False)
 
 # Client attribute marking a Keycloak client as an application RBAC manages. Its root URL is the service's admin API.
 MANAGED_ATTRIBUTE = "rbac.managed"
-# Client attribute storing the application kind ("service" or "registry").
-KIND_ATTRIBUTE = "rbac.kind"
 
 
 def check_realm(realm: str) -> str:
@@ -42,15 +40,11 @@ def save_app_kind(realm: str, client_id: str, kind: str) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def app_kind(realm: str, client_id: str, client: dict | None = None) -> str:
-    """Return "registry" or "service" from the config file, client attribute, or `registry_applications`."""
+def app_kind(realm: str, client_id: str) -> str:
+    """Return "registry" or "service" from the config file, falling back to `registry_applications`."""
     configured = _load_app_kinds().get(f"{realm}/{client_id}")
     if configured in ("service", "registry"):
         return configured
-    if client is not None:
-        attr = (client.get("attributes") or {}).get(KIND_ATTRIBUTE)
-        if attr in ("service", "registry"):
-            return attr
     return "registry" if f"{realm}/{client_id}" in _config.registry_applications else "service"
 
 

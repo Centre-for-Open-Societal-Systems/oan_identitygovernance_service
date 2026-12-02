@@ -64,12 +64,12 @@ class ApplicationOut(BaseModel):
     admin_api_url: str | None
     description: str | None
     enabled: bool
-    kind: AppKind = "service"  # "service" or "registry", from the client attribute or `registry_applications`
+    kind: AppKind = "service"  # "service" or "registry", from applications.json or `registry_applications`
 
     @classmethod
     def of(cls, realm: str, client: dict):
         return cls(
-            kind=app_kind(realm, client["clientId"], client),
+            kind=app_kind(realm, client["clientId"]),
             realm=realm, client_id=client["clientId"], admin_api_url=client.get("rootUrl") or None,
             description=client.get("description") or None, enabled=client.get("enabled", True),
         )
