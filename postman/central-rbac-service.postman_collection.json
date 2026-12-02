@@ -172,7 +172,7 @@
             "url": "{{rbac_base_url}}/applications/create",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"realm\": \"{{kc_realm}}\",\n  \"client_id\": \"newman-app\",\n  \"description\": \"Created by the newman run\",\n  \"admin_api_url\": \"https://newman-app.invalid/v1/admin\"\n}"
+              "raw": "{\n  \"realm\": \"{{kc_realm}}\",\n  \"client_id\": \"newman-app\",\n  \"description\": \"Created by the newman run\",\n  \"admin_api_url\": \"https://newman-app.invalid/v1/admin\",\n  \"kind\": \"{{app_kind}}\"\n}"
             }
           },
           "event": [
@@ -184,7 +184,8 @@
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
                   "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));",
-                  "pm.test('admin API is the root URL', () => pm.expect(j.response_body.admin_api_url).to.eql('https://newman-app.invalid/v1/admin'));"
+                  "pm.test('admin API is the root URL', () => pm.expect(j.response_body.admin_api_url).to.eql('https://newman-app.invalid/v1/admin'));",
+                  "pm.test('kind matches app_kind', () => pm.expect(j.response_body.kind).to.eql(pm.variables.get('app_kind') || 'service'));"
                 ]
               }
             }
@@ -266,6 +267,34 @@
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
                   "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List applications (filtered by kind)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rbac_token}}"
+              }
+            ],
+            "url": "{{rbac_base_url}}/applications/list?realm={{kc_realm}}&kind={{app_kind}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope ok', () => pm.expect(j.response_header.status).to.eql('SUCCESS'));",
+                  "const expectedKind = pm.variables.get('app_kind') || 'service';",
+                  "pm.test('all returned apps match app_kind', () => pm.expect(j.response_body.every(x => x.kind === expectedKind)).to.be.true);"
                 ]
               }
             }
@@ -1130,6 +1159,10 @@
     {
       "key": "rbac_base_url",
       "value": "http://localhost:8000"
+    },
+    {
+      "key": "app_kind",
+      "value": "service"
     }
   ]
 }
