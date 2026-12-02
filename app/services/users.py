@@ -60,6 +60,31 @@ async def set_status(actor: str, realm: str, user_id: str, enabled: bool) -> Use
     return UserOut.of(await keycloak.get_user(realm, user_id))
 
 
+async def update_user(actor: str, realm: str, user_id: str, data: dict) -> UserOut:
+    check_realm(realm)
+    before = await keycloak.get_user(realm, user_id)
+    rep = {**before}
+    if data.get("email") is not None:
+        rep["email"] = data["email"]
+    if data.get("first_name") is not None:
+        rep["firstName"] = data["first_name"]
+    if data.get("last_name") is not None:
+        rep["lastName"] = data["last_name"]
+    if data.get("location_codes") is not None:
+        rep["attributes"] = {**(before.get("attributes") or {}), "location_codes": data["location_codes"]}
+    await keycloak.request("PUT", f"/{realm}/users/{user_id}", json=rep)
+    audit(actor, "user.update", f"{realm}/{before.get('username')}", after={k: v for k, v in data.items() if v is not None})
+    return UserOut.of(await keycloak.get_user(realm, user_id))
+
+
+async def delete_user(actor: str, realm: str, user_id: str) -> dict:
+    check_realm(realm)
+    before = await keycloak.get_user(realm, user_id)
+    await keycloak.request("DELETE", f"/{realm}/users/{user_id}", expect=(204, 404))
+    audit(actor, "user.delete", f"{realm}/{before.get('username')}", before={"id": user_id})
+    return {"id": user_id, "username": before.get("username"), "deleted": True}
+
+
 async def assign_role(actor: str, realm: str, user_id: str, ref: dict, grant: bool) -> UserOut:
     user = await keycloak.get_user(realm, user_id)
     (name, client), = await _resolve_roles(realm, [ref])
