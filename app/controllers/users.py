@@ -23,6 +23,8 @@ class UsersController(BaseController):
         self.router.add_api_route("/{user_id}/roles", self.user_roles, methods=["GET"])
         self.router.add_api_route("/{user_id}/disable", self.disable, methods=["POST"])
         self.router.add_api_route("/{user_id}/enable", self.enable, methods=["POST"])
+        self.router.add_api_route("/{user_id}/update", self.update_user, methods=["POST"])
+        self.router.add_api_route("/{user_id}/delete", self.delete_user, methods=["POST"])
         self.router.add_api_route("/{user_id}/roles/grant", self.grant, methods=["POST"])
         self.router.add_api_route("/{user_id}/roles/revoke", self.revoke, methods=["POST"])
 
@@ -58,6 +60,12 @@ class UsersController(BaseController):
 
     async def enable(self, user_id: str, realm: str, p: Principal = Depends(require(OPERATOR))):
         return ok(await users_svc.set_status(p.username, realm, user_id, True))
+
+    async def update_user(self, user_id: str, realm: str, body: schemas.UserUpdateIn, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.update_user(p.username, realm, user_id, body.model_dump()))
+
+    async def delete_user(self, user_id: str, realm: str, p: Principal = Depends(require(OPERATOR))):
+        return ok(await users_svc.delete_user(p.username, realm, user_id))
 
     async def grant(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(OPERATOR))):
         return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), True))

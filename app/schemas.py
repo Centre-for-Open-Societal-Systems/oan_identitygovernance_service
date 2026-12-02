@@ -15,6 +15,11 @@ class ApplicationIn(BaseModel):
     kind: AppKind = "service"
 
 
+class ApplicationUpdateIn(BaseModel):
+    description: str | None = None
+    admin_api_url: str | None = None
+
+
 class RoleIn(BaseModel):
     name: str
 
@@ -50,6 +55,13 @@ class UserIn(BaseModel):
 
 class BulkUsersIn(BaseModel):
     users: list[UserIn]
+
+
+class UserUpdateIn(BaseModel):
+    email: EmailStr | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    location_codes: list[str] | None = None
 
 
 class RoleAssignIn(RoleRef):

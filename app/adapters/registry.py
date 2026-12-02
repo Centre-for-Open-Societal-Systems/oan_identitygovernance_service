@@ -112,6 +112,25 @@ class RegistryAdapter:
         self._app_id_cache = None
         return await self._app_id()
 
+    async def update_application(self, description: str | None = None) -> None:
+        """Update the application's metadata in IAM."""
+        app_id = await self._app_id()
+        payload: dict[str, str] = {"id": app_id, "application_mnemonic": self._client_id}
+        if description is not None:
+            payload["application_description"] = description
+        await self._post("/applications/update_application", payload)
+
+    async def delete_application(self) -> None:
+        """Delete the application from IAM if present."""
+        try:
+            app_id = await self._app_id()
+        except RbacError as e:
+            if e.code == "APP_NOT_FOUND":
+                return
+            raise
+        await self._post("/applications/delete_application", {"id": app_id})
+        self._app_id_cache = None
+
     async def _app_id(self) -> str:
         if self._app_id_cache is not None:
             return self._app_id_cache

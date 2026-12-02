@@ -37,6 +37,16 @@ def save_app_kind(realm: str, client_id: str, kind: str) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def remove_app_kind(realm: str, client_id: str) -> None:
+    """Remove "<realm>/<client_id>" from the applications config file if present."""
+    path = Path(_config.applications_config_path)
+    data = _load_app_kinds()
+    if f"{realm}/{client_id}" in data:
+        del data[f"{realm}/{client_id}"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def app_kind(realm: str, client_id: str) -> str:
     """Return "registry" or "service" from the config file, falling back to `registry_applications`."""
     configured = _load_app_kinds().get(f"{realm}/{client_id}")

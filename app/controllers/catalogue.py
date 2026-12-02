@@ -8,8 +8,8 @@ from app.auth import OPERATOR, VIEWER, Principal, require
 from app.config import Settings
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
-from app.schemas import ApplicationCreatedOut, ApplicationOut, RoleOut, SyncRegistriesIn, SyncRegistriesOut, UnregisteredApplicationOut
-from app.services.common import app_kind, audit, check_realm, get_app, is_managed, managed_clients, save_app_kind, unmanaged_clients
+from app.schemas import ApplicationCreatedOut, ApplicationOut, ApplicationUpdateIn, RoleOut, SyncRegistriesIn, SyncRegistriesOut, UnregisteredApplicationOut
+from app.services.common import app_kind, audit, check_realm, get_app, is_managed, managed_clients, remove_app_kind, save_app_kind, unmanaged_clients
 
 _config = Settings.get_config(strict=False)
 CENTRAL_ADMIN_ROLE = "OAN Administrator"
@@ -29,11 +29,15 @@ class CatalogueController(BaseController):
         self.router.add_api_route("/applications/unregistered", self.list_unregistered_applications, methods=["GET"])
         self.router.add_api_route("/applications/sync-registries", self.sync_registries, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/disable", self.disable_application, methods=["POST"])
+        self.router.add_api_route("/applications/{realm}/{client_id}/enable", self.enable_application, methods=["POST"])
+        self.router.add_api_route("/applications/{realm}/{client_id}/update", self.update_application, methods=["POST"])
+        self.router.add_api_route("/applications/{realm}/{client_id}/delete", self.delete_application, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/list", self.list_roles, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/create", self.create_role, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/delete", self.delete_role, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions", self.get_role_permissions, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions", self.set_role_permissions, methods=["POST"])
+        self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions/delete", self.delete_role_permissions, methods=["POST"])
 
     # --- realms ---------------------------------------------------------------
     async def list_realms(self, _: Principal = Depends(require(VIEWER, OPERATOR))):
@@ -190,12 +194,46 @@ class CatalogueController(BaseController):
 
         return ok(SyncRegistriesOut(synced=synced, already_managed=already_managed, skipped=skipped))
 
+    async def _set_application_enabled(self, realm: str, client_id: str, enabled: bool, p: Principal):
+        client = await get_app(realm, client_id)
+        await keycloak.request("PUT", f"/{realm}/clients/{client['id']}", json={**client, "enabled": enabled})
+        action = "application.enable" if enabled else "application.disable"
+        audit(p.username, action, f"{realm}/{client_id}", before={"enabled": client.get("enabled", True)}, after={"enabled": enabled})
+        return ok(ApplicationOut.of(realm, {**client, "enabled": enabled}))
+
     async def disable_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
         """Disabling the Keycloak client is the enforcement: no token can be issued for it."""
+        return await self._set_application_enabled(realm, client_id, False, p)
+
+    async def enable_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
+        """Re-enable a disabled application's Keycloak client."""
+        return await self._set_application_enabled(realm, client_id, True, p)
+
+    async def update_application(self, realm: str, client_id: str, body: ApplicationUpdateIn, p: Principal = Depends(require(OPERATOR))):
+        """Update an application's description or admin API URL (and IAM metadata for registries)."""
         client = await get_app(realm, client_id)
-        await keycloak.request("PUT", f"/{realm}/clients/{client['id']}", json={**client, "enabled": False})
-        audit(p.username, "application.disable", f"{realm}/{client_id}", before={"enabled": client.get("enabled", True)}, after={"enabled": False})
-        return ok(ApplicationOut.of(realm, {**client, "enabled": False}))
+        rep = {**client}
+        if body.admin_api_url is not None:
+            rep["rootUrl"] = body.admin_api_url
+        if body.description is not None:
+            rep["description"] = body.description
+        if app_kind(realm, client_id) == "registry" and body.description is not None:
+            async with RegistryAdapter(rep, p.token) as reg:
+                await reg.update_application(description=body.description)
+        await keycloak.request("PUT", f"/{realm}/clients/{client['id']}", json=rep)
+        audit(p.username, "application.update", f"{realm}/{client_id}", after=body.model_dump(exclude_none=True))
+        return ok(ApplicationOut.of(realm, rep))
+
+    async def delete_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
+        """Delete an application from IAM (if registry), Keycloak, and central RBAC."""
+        client = await get_app(realm, client_id)
+        if app_kind(realm, client_id) == "registry":
+            async with RegistryAdapter(client, p.token) as reg:
+                await reg.delete_application()
+        await keycloak.request("DELETE", f"/{realm}/clients/{client['id']}", expect=(204, 404))
+        remove_app_kind(realm, client_id)
+        audit(p.username, "application.delete", f"{realm}/{client_id}", before={"client_id": client_id})
+        return ok({"realm": realm, "client_id": client_id, "deleted": True})
 
     # --- roles ------------------------------------------------------------------
     @staticmethod
@@ -256,3 +294,12 @@ class CatalogueController(BaseController):
             await svc.set_permissions(name, wanted)
         audit(p.username, "role.permissions.set", f"{realm}/{client_id}/{name}", before={"count": len(before)}, after={"permissions": pairs})
         return ok(wanted)
+
+    async def delete_role_permissions(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(OPERATOR))):
+        """Clear all permissions for a role in the service or registry."""
+        client = await get_app(realm, client_id)
+        async with self._adapter(realm, client, p.token) as svc:
+            before = await svc.get_permissions(name)
+            await svc.set_permissions(name, [])
+        audit(p.username, "role.permissions.delete", f"{realm}/{client_id}/{name}", before={"count": len(before)})
+        return ok([])
