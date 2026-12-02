@@ -76,6 +76,42 @@ class RegistryAdapter:
             return [payload]
         return []
 
+    async def list_application_mnemonics(self) -> set[str]:
+        """Return all application identifiers known to IAM."""
+        apps = self._rows(await self._post("/applications/get_applications", {}))
+        names: set[str] = set()
+        for app in apps:
+            for key in ("application_mnemonic", "mnemonic", "client_id", "name"):
+                val = app.get(key)
+                if isinstance(val, str) and val:
+                    names.add(val)
+        return names
+
+    async def list_registry_applications(self) -> list[dict]:
+        """Return active registry applications (those with `api_url` set) from IAM."""
+        apps = self._rows(await self._post("/applications/get_applications", {}))
+        return [
+            app for app in apps
+            if app.get("active", True) and app.get("api_url") and app.get("application_mnemonic")
+        ]
+
+    async def ensure_application(self, description: str | None = None) -> str:
+        """Return the application's id in IAM, creating it via `create_application` if missing."""
+        try:
+            return await self._app_id()
+        except RbacError as e:
+            if e.code != "APP_NOT_FOUND":
+                raise
+        await self._post(
+            "/applications/create_application",
+            {
+                "application_mnemonic": self._client_id,
+                "application_description": description or self._client_id,
+            },
+        )
+        self._app_id_cache = None
+        return await self._app_id()
+
     async def _app_id(self) -> str:
         if self._app_id_cache is not None:
             return self._app_id_cache

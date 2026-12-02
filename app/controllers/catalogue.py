@@ -8,8 +8,8 @@ from app.auth import OPERATOR, VIEWER, Principal, require
 from app.config import Settings
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
-from app.schemas import ApplicationCreatedOut, ApplicationOut, RoleOut
-from app.services.common import app_kind, audit, check_realm, get_app, is_managed, managed_clients, save_app_kind
+from app.schemas import ApplicationCreatedOut, ApplicationOut, RoleOut, SyncRegistriesIn, SyncRegistriesOut, UnregisteredApplicationOut
+from app.services.common import app_kind, audit, check_realm, get_app, is_managed, managed_clients, save_app_kind, unmanaged_clients
 
 _config = Settings.get_config(strict=False)
 CENTRAL_ADMIN_ROLE = "OAN Administrator"
@@ -26,6 +26,8 @@ class CatalogueController(BaseController):
         self.router.add_api_route("/realms/list", self.list_realms, methods=["GET"])
         self.router.add_api_route("/applications/create", self.create_application, methods=["POST"])
         self.router.add_api_route("/applications/list", self.list_applications, methods=["GET"])
+        self.router.add_api_route("/applications/unregistered", self.list_unregistered_applications, methods=["GET"])
+        self.router.add_api_route("/applications/sync-registries", self.sync_registries, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/disable", self.disable_application, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/list", self.list_roles, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/create", self.create_role, methods=["POST"])
@@ -49,6 +51,9 @@ class CatalogueController(BaseController):
             raise RbacError("APP_EXISTS", "Application already registered in this realm", 409)
 
         is_registry = body.kind == "registry"
+        if is_registry:
+            async with RegistryAdapter({"clientId": body.client_id, "rootUrl": body.admin_api_url}, p.token) as reg:
+                await reg.ensure_application(description=body.description)
         if existing:
             client_uuid = existing["id"]
             rep = {**existing, "rootUrl": body.admin_api_url}
@@ -86,12 +91,12 @@ class CatalogueController(BaseController):
                     pass
             raise
 
-        # The operator administers the application from now on: the role is created on its own client and granted to
-        # them, so a token they log in with next carries it and the service maps it to its Frappe role of that name.
-        await keycloak.create_client_role(body.realm, client_uuid, CENTRAL_ADMIN_ROLE)
-        if body.realm == _config.auth_realm:
-            role = next(r for r in await keycloak.list_client_roles(body.realm, client_uuid) if r["name"] == CENTRAL_ADMIN_ROLE)
-            await keycloak.add_client_roles(body.realm, p.sub, client_uuid, [role])
+        # Services use OAN Administrator on their own client to authorize `/v1/admin/*`; registries use IAM_ADMIN on iam-staff-ui.
+        if not is_registry:
+            await keycloak.create_client_role(body.realm, client_uuid, CENTRAL_ADMIN_ROLE)
+            if body.realm == _config.auth_realm:
+                role = next(r for r in await keycloak.list_client_roles(body.realm, client_uuid) if r["name"] == CENTRAL_ADMIN_ROLE)
+                await keycloak.add_client_roles(body.realm, p.sub, client_uuid, [role])
 
         save_app_kind(body.realm, body.client_id, body.kind)
         audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": body.admin_api_url, "kind": body.kind})
@@ -113,12 +118,77 @@ class CatalogueController(BaseController):
             await svc.set_credentials(realm, client_id, secret)
         return True, None
 
+    @staticmethod
+    async def _iam_application_names(iam_staff_url: str | None, token: str) -> set[str] | None:
+        if not iam_staff_url:
+            return None
+        try:
+            async with RegistryAdapter({"clientId": _config.keycloak_client_id, "rootUrl": iam_staff_url}, token) as reg:
+                return await reg.list_application_mnemonics()
+        except RbacError:
+            return None
+
     async def list_applications(self, realm: str | None = None, kind: schemas.AppKind | None = None, _: Principal = Depends(require(VIEWER, OPERATOR))):
         realms = [check_realm(realm)] if realm else _config.managed_realms
         apps = [ApplicationOut.of(r, c) for r in realms for c in await managed_clients(r)]
         if kind is not None:
             apps = [a for a in apps if a.kind == kind]
         return ok(apps)
+
+    async def list_unregistered_applications(self, realm: str | None = None, iam_staff_url: str | None = None, p: Principal = Depends(require(VIEWER, OPERATOR))):
+        """Keycloak clients in managed realms not yet onboarded in central RBAC."""
+        realms = [check_realm(realm)] if realm else _config.managed_realms
+        iam_names = await self._iam_application_names(iam_staff_url, p.token)
+        out: list[UnregisteredApplicationOut] = []
+        for r in realms:
+            for c in await unmanaged_clients(r):
+                cid = c["clientId"]
+                suggested: schemas.AppKind | None = None
+                admin_url = c.get("rootUrl") or None
+                if iam_names is not None:
+                    suggested = "registry" if cid in iam_names else "service"
+                    if suggested == "registry" and not admin_url:
+                        admin_url = iam_staff_url
+                out.append(UnregisteredApplicationOut(
+                    realm=r, client_id=cid, admin_api_url=admin_url,
+                    description=c.get("description") or None, enabled=c.get("enabled", True),
+                    suggested_kind=suggested,
+                ))
+        return ok(out)
+
+    async def sync_registries(self, body: SyncRegistriesIn, p: Principal = Depends(require(OPERATOR))):
+        """Onboard all active registry applications from IAM that have a matching Keycloak client."""
+        realm = check_realm(body.realm or _config.auth_realm)
+        iam_url = body.admin_api_url.rstrip("/")
+
+        async with RegistryAdapter({"clientId": _config.keycloak_client_id, "rootUrl": iam_url}, p.token) as reg:
+            iam_apps = await reg.list_registry_applications()
+
+        clients = (await keycloak.request("GET", f"/{realm}/clients", params={"max": 1000})).json()
+        by_cid = {c["clientId"]: c for c in clients if c.get("clientId")}
+
+        synced: list[ApplicationOut] = []
+        already_managed: list[str] = []
+        skipped: list[str] = []
+
+        for app in iam_apps:
+            cid = app["application_mnemonic"]
+            client = by_cid.get(cid)
+            if not client:
+                skipped.append(cid)
+                continue
+            if is_managed(realm, cid):
+                already_managed.append(cid)
+                continue
+            rep = {**client, "rootUrl": iam_url}
+            if not rep.get("description") and app.get("application_description"):
+                rep["description"] = app["application_description"]
+            await keycloak.request("PUT", f"/{realm}/clients/{client['id']}", json=rep)
+            save_app_kind(realm, cid, "registry")
+            audit(p.username, "application.sync", f"{realm}/{cid}", after={"admin_api_url": iam_url, "kind": "registry"})
+            synced.append(ApplicationOut.of(realm, rep))
+
+        return ok(SyncRegistriesOut(synced=synced, already_managed=already_managed, skipped=skipped))
 
     async def disable_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
         """Disabling the Keycloak client is the enforcement: no token can be issued for it."""
