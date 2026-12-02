@@ -60,19 +60,6 @@ spec:
           args: {{- include "common.tplvalues.render" (dict "value" .Values.args "context" $) | nindent 12 }}
           {{- end }}
           env:
-            - name: RBAC_DB_HOSTNAME
-              value: {{ .Values.global.postgresqlHost | quote }}
-            - name: RBAC_DB_PORT
-              value: {{ .Values.global.rbacDBPort | quote }}
-            - name: RBAC_DB_DBNAME
-              value: {{ tpl .Values.global.rbacDB $ | quote }}
-            - name: RBAC_DB_USERNAME
-              value: {{ tpl .Values.global.rbacDBUser $ | quote }}
-            - name: RBAC_DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ tpl .Values.global.rbacDBSecret $ | quote }}
-                  key: {{ tpl .Values.global.rbacDBUserPasswordKey $ | quote }}
             - name: RBAC_KEYCLOAK_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:

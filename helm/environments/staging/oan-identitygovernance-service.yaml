@@ -8,14 +8,10 @@
 # - Secret central-rbac-keycloak-client (key client_secret): secret of the hand-registered
 #   `central-rbac` client in the staff realm (standard flow and service account on, redirect URI
 #   https://<host>/auth/callback)
-# - Secret commons-postgresql (key postgres-password): the superuser password of the frappe-common
-#   PostgreSQL, copied from Secret oan-frappe-common-db (key password) in namespace frappe-common
 
 global:
   hostname: identitygovernance-service.qa.oanstaging.com
   keycloakBaseUrl: https://keycloak.qa.oanstaging.com
-  # The shared PostgreSQL of the Frappe services; postgres-init creates this release's database and user in it.
-  postgresqlHost: oan-frappe-common-db-postgresql-subchart.frappe-common
 
 image:
   registry: 379220350808.dkr.ecr.ap-south-1.amazonaws.com
