@@ -3,7 +3,7 @@
 //
 //  Every branch:  lint the chart.
 //  develop        -> build + push the image, package the chart with that image, deploy it to oan_dev
-//                    (ci/deploy-helm-dev.sh), its APISIX route chart (ci/deploy-gateway.sh), then publish both
+//                    (ci/deploy-helm.sh), its APISIX route chart (ci/deploy-gateway.sh), then publish both
 //                    charts to repository/develop of oan-helm.
 //  staging        -> promote what develop built from the same source tree (ci/package_chart.py promote: the image
 //                    gets the <version>-staging.<build> tag, the chart is repackaged), then deploy both charts to
@@ -152,7 +152,7 @@ pipeline {
                 sh 'rm -rf built-chart'
                 unstash 'built-chart'
                 withCredentials([file(credentialsId: 'oan-dev-kubeconfig', variable: 'KUBECONFIG')]) {
-                    sh 'bash ci/deploy-helm-dev.sh'
+                    sh 'bash ci/deploy-helm.sh'
                 }
             }
         }
@@ -182,7 +182,7 @@ pipeline {
                 sh 'rm -rf built-chart'
                 unstash 'built-chart'
                 withCredentials([file(credentialsId: 'oan-qa-kubeconfig', variable: 'KUBECONFIG')]) {
-                    sh 'DEPLOY_ENV=staging bash ci/deploy-helm-dev.sh'
+                    sh 'DEPLOY_ENV=staging bash ci/deploy-helm.sh'
                 }
             }
         }
