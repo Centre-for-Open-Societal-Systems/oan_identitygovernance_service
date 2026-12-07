@@ -24,9 +24,9 @@ Accepted credentials per call: `Authorization: Bearer`, the `rbac_access` cookie
 the staff IAM access-token cookie. Cookie-authenticated writes must send `X-Requested-With: central-rbac` and an
 `Origin` in `RBAC_CORS_ALLOW_ORIGINS`. Cookie name and role claim shape for the IAM route are unverified.
 
-## Operator roles (client roles on `central-rbac`)
+## Operator rights
 
-`rbac-admin` (everything), `rbac-operator` (onboard apps, roles, users), `rbac-viewer` (read).
+There are no RBAC-specific roles. An operator may do what their own Keycloak `realm-management` client roles allow: `view-clients` / `manage-clients` for applications and roles, `view-users` / `manage-users` for users and grants (a `manage-*` role also allows viewing). Every Keycloak call is made with the operator's own token, so Keycloak enforces the same roles again. The `central-rbac` client must have "Full scope allowed" on, so these roles reach the token.
 
 ## Implemented (design section)
 
