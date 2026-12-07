@@ -1,4 +1,6 @@
 """Calls to a managed service's admin API. The service writes its own role to Keycloak as well."""
+from urllib.parse import urlparse
+
 import httpx
 
 from app.config import Settings
@@ -11,6 +13,39 @@ _RIGHTS = ("select", "read", "write", "create", "delete", "submit", "cancel", "a
 def _service_admin_url(url: str) -> str:
     base = url.rstrip("/")
     return base if base.endswith("/v1/admin") else f"{base}/v1/admin"
+
+
+_DISCOVERY_MAX_BYTES = 64 * 1024
+
+
+async def discover_application(admin_api_url: str, realm: str) -> str:
+    """The Keycloak client of a service in `realm`, read from its public login options (`GET /v1/auth/iam/providers`).
+    The option whose key is the realm name carries it as `application`. Only that fixed path is requested, with no
+    redirects, a timeout and a size cap, since the URL comes from the operator."""
+    admin = _service_admin_url(admin_api_url)
+    parsed = urlparse(admin)
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")):
+        raise RbacError("BAD_ADMIN_API_URL", "The admin API URL must be https", 400)
+    url = f"{admin[: -len('/v1/admin')]}/v1/auth/iam/providers"
+    try:
+        async with httpx.AsyncClient(timeout=_config.http_timeout, follow_redirects=False) as c:
+            r = await c.get(url, headers={"Accept": "application/json"})
+    except httpx.HTTPError as e:
+        raise RbacError("SERVICE_UNREACHABLE", str(e), 502)
+    if r.status_code != 200 or len(r.content) > _DISCOVERY_MAX_BYTES:
+        raise RbacError("SERVICE_ERROR", f"GET {parsed.path or ''}/auth/iam/providers answered {r.status_code}", 502)
+    try:
+        providers = r.json()["data"]["providers"]
+    except (ValueError, KeyError, TypeError):
+        raise RbacError("SERVICE_ERROR", "The service's login options are not in the expected shape", 502)
+    if not any("application" in p for p in providers):
+        raise RbacError("DISCOVERY_UNSUPPORTED", "This service does not report its client; give client_id", 409)
+    row = next((p for p in providers if p.get("key") == realm), None)
+    if not row:
+        raise RbacError("NO_REALM_LOGIN_OPTION", f"The service has no login option keyed '{realm}'", 404)
+    if not row.get("application"):
+        raise RbacError("NO_APPLICATION", f"The '{realm}' login option has no application set", 409)
+    return row["application"]
 
 
 class ServiceAdapter:

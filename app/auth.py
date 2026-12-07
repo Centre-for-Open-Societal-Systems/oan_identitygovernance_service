@@ -4,7 +4,7 @@
 2. `rbac_access` cookie set by this service after the direct login (routers/auth.py)
 3. the staff IAM access-token cookie, when IAM_ISSUER is configured
 
-All are Keycloak RS256 tokens. Rights come from client roles on `central-rbac`.
+All are Keycloak RS256 tokens. Rights are the caller's `realm-management` client roles.
 """
 from dataclasses import dataclass, field
 
@@ -14,6 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.config import Settings
 from app.envelope import RbacError
+from app.keycloak import use_caller_token
 
 _config = Settings.get_config(strict=False)
 
@@ -22,21 +23,35 @@ REFRESH_COOKIE = "rbac_refresh"
 CSRF_HEADER = "x-requested-with"
 CSRF_VALUE = "central-rbac"
 
-# Operator roles: client roles on `central-rbac`.
-ADMIN, OPERATOR, VIEWER = "rbac-admin", "rbac-operator", "rbac-viewer"
+# What an operator may do is what Keycloak lets them do: their own `realm-management` client roles. A `manage-*` role
+# also allows viewing, as in Keycloak. Keycloak enforces the same roles again on every admin call made with their token.
+REALM_MANAGEMENT = "realm-management"
+READ_CLIENTS = ("view-clients", "manage-clients")
+WRITE_CLIENTS = ("manage-clients",)
+READ_USERS = ("view-users", "manage-users")
+WRITE_USERS = ("manage-users",)
+ANY_ADMIN_ROLE = frozenset(READ_CLIENTS + READ_USERS)
 
 
 DIRECT_ISSUER = f"{_config.keycloak_url}/realms/{_config.auth_realm}"
 
-# issuer -> (jwks client, accepted azp)
-_trusted: dict[str, tuple[jwt.PyJWKClient, str]] = {
-    DIRECT_ISSUER: (jwt.PyJWKClient(f"{DIRECT_ISSUER}/protocol/openid-connect/certs"), _config.auth_client_id)
-}
+# issuer -> (jwks client, accepted azp values). The direct login and the staff IAM login can share one issuer (the
+# staff realm) with different clients, so each issuer holds a set.
+_trusted: dict[str, tuple[jwt.PyJWKClient, set[str]]] = {}
+
+
+def _trust(issuer: str, azp: str) -> None:
+    if not azp:
+        return
+    if issuer in _trusted:
+        _trusted[issuer][1].add(azp)
+    else:
+        _trusted[issuer] = (jwt.PyJWKClient(f"{issuer.rstrip('/')}/protocol/openid-connect/certs"), {azp})
+
+
+_trust(DIRECT_ISSUER, _config.auth_client_id)
 if _config.iam_issuer:
-    _trusted[_config.iam_issuer] = (
-        jwt.PyJWKClient(f"{_config.iam_issuer.rstrip('/')}/protocol/openid-connect/certs"),
-        _config.iam_client_id,
-    )
+    _trust(_config.iam_issuer, _config.iam_client_id)
 
 
 @dataclass
@@ -57,7 +72,7 @@ def decode(token: str) -> dict:
         raise RbacError("AUTH_INVALID", f"Invalid token: {e}", 401)
     if iss not in _trusted:
         raise RbacError("AUTH_INVALID", "Untrusted issuer", 401)
-    jwks, azp = _trusted[iss]
+    jwks, azps = _trusted[iss]
     try:
         key = jwks.get_signing_key_from_jwt(token)
         claims = jwt.decode(token, key.key, algorithms=["RS256"], issuer=iss, options={"verify_aud": False})
@@ -66,7 +81,7 @@ def decode(token: str) -> dict:
     except jwt.PyJWTError as e:
         raise RbacError("AUTH_INVALID", f"Invalid token: {e}", 401)
     # IAM skips `aud`, so isolation between clients and realms rests on exact issuer + azp.
-    if claims.get("azp") != azp:
+    if claims.get("azp") not in azps:
         raise RbacError("AUTH_INVALID", "Token was not issued for this client", 401)
     return claims
 
@@ -89,7 +104,8 @@ async def current_principal(request: Request) -> Principal:
         if origin and origin not in _config.cors_allow_origins:
             raise RbacError("CSRF", "Origin not allowed", 403)
     claims = await run_in_threadpool(decode, token)
-    roles = set(claims.get("resource_access", {}).get(_config.auth_client_id, {}).get("roles", []))
+    roles = set(claims.get("resource_access", {}).get(REALM_MANAGEMENT, {}).get("roles", []))
+    use_caller_token(token)
     return Principal(
         sub=claims["sub"], username=claims.get("preferred_username", claims["sub"]), roles=roles,
         email=claims.get("email"), name=claims.get("name"), source=source, token=token,
@@ -97,10 +113,10 @@ async def current_principal(request: Request) -> Principal:
 
 
 def require(*allowed: str):
-    """Dependency: caller must hold one of `allowed` (rbac-admin always passes)."""
+    """Dependency: caller must hold one of the `realm-management` roles in `allowed`."""
 
     async def dep(p: Principal = Depends(current_principal)) -> Principal:
-        if ADMIN not in p.roles and not p.roles.intersection(allowed):
+        if not p.roles.intersection(allowed):
             raise RbacError("FORBIDDEN", "Missing role for this action", 403)
         return p
 

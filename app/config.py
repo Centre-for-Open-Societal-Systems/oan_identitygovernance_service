@@ -13,7 +13,6 @@ class Settings(BaseSettings):
     )
 
     keycloak_url: str = "http://localhost:8080"
-    keycloak_admin_realm: str = "staff"
     keycloak_client_id: str = "central-rbac"
     keycloak_client_secret: str = ""
     # Direct login (backend-for-frontend): the confidential central-rbac client in staff,
@@ -31,6 +30,12 @@ class Settings(BaseSettings):
     )
     iam_client_id: str = ""  # token azp must equal this
     iam_cookie_name: str = "X-Access-Token"  # TODO: confirm against the IAM service
+    # Staff IAM sign-in with a username and password (POST /auth/sso/login): this service runs the Keycloak login through
+    # the staff IAM API, as the DA services backend does. Needs `iam_issuer` and `iam_client_id` (staff-portal) too.
+    sso_iam_url: str = ""  # base URL of the staff IAM API, as in the services' login option (`base_url`)
+    sso_provider_id: str = ""  # IAM login provider id passed to /auth/start_authentication_transaction
+    sso_return_url: str = ""  # IAM's post-login redirect target; never followed. Defaults to `public_url`
+    sso_cookie_prefix: str = ""  # prefix IAM puts on its X-Access-Token cookie, if any
     http_timeout: float = 15.0
     # Realms whose clients and users RBAC manages; the service account needs realm-management roles in each.
     managed_realms: list[str] = ["staff"]

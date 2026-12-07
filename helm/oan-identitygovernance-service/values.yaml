@@ -38,7 +38,6 @@ keycloakClient:
 # Rendered as container env vars; string values are passed through `tpl`.
 envVars:
   RBAC_KEYCLOAK_URL: '{{ tpl .Values.global.keycloakBaseUrl $ }}'
-  RBAC_KEYCLOAK_ADMIN_REALM: staff
   RBAC_KEYCLOAK_CLIENT_ID: '{{ .Values.keycloakClient.clientId }}'
   RBAC_AUTH_REALM: staff
   # Realms whose clients and users RBAC manages (JSON list).
@@ -46,6 +45,10 @@ envVars:
   # Applications that are registries, as "realm/client_id" (JSON list). All others are services.
   RBAC_REGISTRY_APPLICATIONS: '[]'
   RBAC_APPLICATIONS_CONFIG_PATH: /data/applications.json
+  # Username and password sign-in through the staff IAM (POST /auth/sso/login); off while these are empty. Also needs
+  # RBAC_IAM_ISSUER (staff realm issuer) and RBAC_IAM_CLIENT_ID (staff-portal).
+  RBAC_SSO_IAM_URL: ''
+  RBAC_SSO_PROVIDER_ID: ''
   # OpenG2P Audit Manager: emission needs both set; on by default. Audit Manager is installed once per environment by commons-services.
   RBAC_AUDIT_ENABLED: 'true'
   RBAC_AUDIT_MANAGER_URL: 'http://commons-services-auditmanager:80'
