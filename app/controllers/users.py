@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import Depends
 from openg2p_fastapi_common.controller import BaseController
 
@@ -8,6 +10,8 @@ from app.keycloak import keycloak
 from app.schemas import UserOut
 from app.services import users as users_svc
 from app.services.common import check_realm, managed_clients
+
+_logger = logging.getLogger(__name__)
 
 
 class UsersController(BaseController):
@@ -39,6 +43,7 @@ class UsersController(BaseController):
             try:
                 results.append({"username": row.username, "status": "ok", "user": await users_svc.create_user(p.username, row.model_dump())})
             except RbacError as e:
+                _logger.warning("Bulk create of %s failed: %s %s", row.username, e.code, e.message)
                 results.append({"username": row.username, "status": "error", "error_code": e.code, "error": e.message})
         return ok(results)
 

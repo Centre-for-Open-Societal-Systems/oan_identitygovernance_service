@@ -61,6 +61,12 @@ envVars:
   RBAC_IAM_ISSUER: ''
   RBAC_IAM_CLIENT_ID: ''
   RBAC_IAM_COOKIE_NAME: X-Access-Token
+  # Logging: JSON lines on stdout for the `app` logger (every module of this service). Upper case: DEBUG, INFO,
+  # WARNING, ERROR. INFO shows every handled 4xx/5xx and the swallowed failures (credentials push, rollback).
+  RBAC_LOGGING_LEVEL: INFO
+  # Also write the log to a file. The root filesystem is read-only, so use /tmp or /data; leave unset to log to stdout only
+  # (an empty value would be read as the path "."). Not needed when the cluster collects stdout.
+  # RBAC_LOGGING_FILE_NAME: /tmp/central-rbac.log
 
 # Extra env vars as raw valueFrom blocks, e.g. envVarsFrom.FOO: {secretKeyRef: {...}}
 envVarsFrom: {}

@@ -1,11 +1,14 @@
 """Response envelope matching IAM: response_header (status, error code) + response_body."""
 
+import logging
 from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from openg2p_fastapi_common.errors import BaseAppException
 from openg2p_fastapi_common.exception import BaseExceptionHandler
+
+_logger = logging.getLogger(__name__)
 
 
 def ok(body: Any = None) -> dict:
@@ -44,12 +47,17 @@ class RbacExceptionHandler(BaseExceptionHandler):
     async def base_exception_handler(self, request: Request, exc: BaseAppException):
         if exc.status_code >= 500:
             await super().base_exception_handler(request, exc)  # logs the traceback
+        _logger.log(
+            logging.ERROR if exc.status_code >= 500 else logging.WARNING,
+            "%s %s -> %s %s: %s", request.method, request.url.path, exc.status_code, exc.code, exc.message,
+        )
         return fail(exc.code, exc.message, exc.status_code)
 
     async def request_validation_exception_handler(self, request: Request, exc):
         message = "; ".join(
             f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
         )
+        _logger.warning("%s %s -> 422 INVALID_INPUT: %s", request.method, request.url.path, message)
         return fail("INVALID_INPUT", message, 422)
 
     async def unknown_exception_handler(self, request: Request, exc: Exception):
