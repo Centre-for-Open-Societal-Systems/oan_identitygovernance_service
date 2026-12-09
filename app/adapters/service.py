@@ -20,7 +20,8 @@ _DISCOVERY_MAX_BYTES = 64 * 1024
 
 async def discover_application(admin_api_url: str, realm: str) -> str:
     """The Keycloak client of a service in `realm`, read from its public login options (`GET /v1/auth/iam/providers`).
-    The option whose key is the realm name carries it as `application`. Only that fixed path is requested, with no
+    The option whose key is the realm name carries it as `application`; with no such key, the only option that names
+    an application is used, and several of them are ambiguous. Only that fixed path is requested, with no
     redirects, a timeout and a size cap, since the URL comes from the operator."""
     admin = _service_admin_url(admin_api_url)
     parsed = urlparse(admin)
@@ -42,7 +43,15 @@ async def discover_application(admin_api_url: str, realm: str) -> str:
         raise RbacError("DISCOVERY_UNSUPPORTED", "This service does not report its client; give client_id", 409)
     row = next((p for p in providers if p.get("key") == realm), None)
     if not row:
-        raise RbacError("NO_REALM_LOGIN_OPTION", f"The service has no login option keyed '{realm}'", 404)
+        # The key is only a label, so a service with a single client-bound option is not rejected for naming it otherwise.
+        bound = [p for p in providers if p.get("application")]
+        if len(bound) != 1:
+            raise RbacError(
+                "NO_REALM_LOGIN_OPTION",
+                f"The service has no login option keyed '{realm}' and {len(bound)} others name an application; give client_id",
+                404 if not bound else 409,
+            )
+        row = bound[0]
     if not row.get("application"):
         raise RbacError("NO_APPLICATION", f"The '{realm}' login option has no application set", 409)
     return row["application"]
