@@ -72,8 +72,8 @@ class CatalogueController(BaseController):
             try:
                 found = await discover_application(body.admin_api_url, body.realm)
             except RbacError as e:
-                # A service that does not report its client can still be onboarded when the caller names it.
-                if e.code != "DISCOVERY_UNSUPPORTED" or not body.client_id:
+                # A service that does not report its client for this realm can still be onboarded when the caller names it.
+                if e.code not in ("DISCOVERY_UNSUPPORTED", "NO_REALM_LOGIN_OPTION", "NO_APPLICATION") or not body.client_id:
                     raise
             else:
                 if body.client_id and body.client_id != found:
