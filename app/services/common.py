@@ -1,6 +1,7 @@
 """Lookups and the audit write shared by several controllers and services."""
 
 import json
+import logging
 from pathlib import Path
 
 from app.adapters import audit_manager
@@ -9,6 +10,7 @@ from app.envelope import RbacError
 from app.keycloak import keycloak
 
 _config = Settings.get_config(strict=False)
+_logger = logging.getLogger(__name__)
 
 
 def check_realm(realm: str) -> str:
@@ -24,7 +26,8 @@ def _load_app_kinds() -> dict[str, str]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as e:
+        _logger.error("Cannot read %s, so every application is treated as a service: %s", path, e)
         return {}
 
 

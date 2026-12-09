@@ -5,6 +5,7 @@ The browser never sees the client secret. Tokens live in httpOnly cookies.
 
 import base64
 import hashlib
+import logging
 import secrets
 import time
 from urllib.parse import urlencode
@@ -22,6 +23,7 @@ from app.services import sso
 from openg2p_fastapi_common.controller import BaseController
 
 _config = Settings.get_config(strict=False)
+_logger = logging.getLogger(__name__)
 
 
 _OAUTH_COOKIE = "rbac_oauth"
@@ -72,6 +74,7 @@ async def _token(data: dict) -> dict:
     except httpx.HTTPError as e:
         raise RbacError("KEYCLOAK_UNREACHABLE", str(e), 502)
     if r.status_code != 200:
+        _logger.warning("Keycloak token endpoint refused %s: %s %s", data.get("grant_type"), r.status_code, r.text[:200])
         raise RbacError(
             "LOGIN_FAILED", f"Token exchange refused ({r.status_code})", 401
         )
@@ -168,8 +171,8 @@ class AuthController(BaseController):
                             "refresh_token": rt,
                         },
                     )
-            except httpx.HTTPError:
-                pass
+            except httpx.HTTPError as e:
+                _logger.warning("Could not end the Keycloak session on logout: %s", e)
         resp = JSONResponse(ok({"logged_out": True}))
         _clear(resp)
         return resp

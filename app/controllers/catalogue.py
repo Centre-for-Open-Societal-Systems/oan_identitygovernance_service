@@ -1,3 +1,4 @@
+import logging
 from typing import get_args
 
 from fastapi import Depends
@@ -15,6 +16,7 @@ from app.services.common import app_kind, audit, check_realm, get_app, is_manage
 from app.services.onboarding import grant_central_admin, push_credentials
 
 _config = Settings.get_config(strict=False)
+_logger = logging.getLogger(__name__)
 
 
 class CatalogueController(BaseController):
@@ -75,6 +77,7 @@ class CatalogueController(BaseController):
                 # A service that does not report its client for this realm can still be onboarded when the caller names it.
                 if e.code not in ("DISCOVERY_UNSUPPORTED", "NO_REALM_LOGIN_OPTION", "NO_APPLICATION") or not body.client_id:
                     raise
+                _logger.info("Discovery found no client for %s (%s); onboarding with client_id %s", body.admin_api_url, e.code, body.client_id)
             else:
                 if body.client_id and body.client_id != found:
                     raise RbacError("CLIENT_ID_MISMATCH", f"The service manages '{found}' in {body.realm}, not '{body.client_id}'", 409)
@@ -118,17 +121,18 @@ class CatalogueController(BaseController):
             else:
                 await grant_central_admin(body.realm, client_uuid, p.sub)
                 pushed, note = await self._push_credentials(client, body.realm, secret, p.token)
-        except RbacError:
+        except RbacError as e:
+            _logger.warning("Onboarding %s/%s failed (%s); %s the client", body.realm, body.client_id, e.code, "removing" if not existing else "restoring")
             if not existing:
                 try:
                     await keycloak.request("DELETE", f"/{body.realm}/clients/{client_uuid}", expect=(204, 404))
-                except RbacError:
-                    pass
+                except RbacError as e2:
+                    _logger.error("Could not remove the client %s/%s after the failed onboarding: %s", body.realm, body.client_id, e2.message)
             else:
                 try:
                     await keycloak.request("PUT", f"/{body.realm}/clients/{client_uuid}", json=existing)
-                except RbacError:
-                    pass
+                except RbacError as e2:
+                    _logger.error("Could not restore the client %s/%s after the failed onboarding: %s", body.realm, body.client_id, e2.message)
             raise
 
         save_app_kind(body.realm, body.client_id, body.kind)
@@ -147,6 +151,7 @@ class CatalogueController(BaseController):
         try:
             await push_credentials(client, realm, secret, token)
         except RbacError as e:
+            _logger.warning("Service refused the credentials of %s/%s: %s %s", realm, client["clientId"], e.code, e.message)
             return False, f"The service refused the credentials ({e}). Sign in again and push them."
         return True, None
 
@@ -157,7 +162,8 @@ class CatalogueController(BaseController):
         try:
             async with RegistryAdapter({"clientId": _config.keycloak_client_id, "rootUrl": iam_staff_url}, token) as reg:
                 return await reg.list_application_mnemonics()
-        except RbacError:
+        except RbacError as e:
+            _logger.warning("Could not list the applications in IAM at %s: %s %s", iam_staff_url, e.code, e.message)
             return None
 
     async def list_applications(self, realm: str | None = None, kind: schemas.AppKind | None = None, _: Principal = Depends(require(*READ_CLIENTS))):
@@ -288,6 +294,10 @@ class CatalogueController(BaseController):
         reps = await keycloak.list_client_roles(realm, client["id"])
         return ok([RoleOut(client_id=client_id, name=r["name"], description=r.get("description")) for r in reps])
 
+    @staticmethod
+    async def _find_role(realm: str, client: dict, name: str) -> dict | None:
+        return next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == name), None)
+
     async def create_role(self, realm: str, client_id: str, body: schemas.RoleIn, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Section 3.2: the service/registry creates the role; registries also mirror the role into Keycloak."""
         client = await get_app(realm, client_id)
@@ -298,12 +308,20 @@ class CatalogueController(BaseController):
         if app_kind(realm, client_id) == "registry":
             await keycloak.create_client_role(realm, client["id"], body.name)
         audit(p.username, "role.create", f"{realm}/{client_id}/{body.name}")
-        rep = next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == body.name), None)
+        rep = await self._find_role(realm, client, body.name)
+        if not rep:
+            # The service did not mirror the role (its admin client is unset or unusable), so write it with the operator's token.
+            _logger.warning(
+                "%s/%s created role %s but did not mirror it into Keycloak; creating it as %s. Check the service's admin_client_id/admin_client_secret.",
+                realm, client_id, body.name, p.username,
+            )
+            await keycloak.create_client_role(realm, client["id"], body.name)
+            audit(p.username, "role.create.keycloak_fallback", f"{realm}/{client_id}/{body.name}")
+            rep = await self._find_role(realm, client, body.name)
         if not rep:
             raise RbacError(
                 "KEYCLOAK_ROLE_MISSING",
-                f"{client_id} created {body.name} but not in its Keycloak client; set admin_client_id and "
-                "admin_client_secret on the service's login option",
+                f"{client_id} created {body.name} but it is not in its Keycloak client, and creating it with your token failed",
                 502,
             )
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
