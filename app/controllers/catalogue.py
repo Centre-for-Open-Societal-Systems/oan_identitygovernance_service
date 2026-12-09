@@ -11,9 +11,9 @@ from app.auth import READ_CLIENTS, WRITE_CLIENTS, WRITE_USERS, Principal, requir
 from app.config import Settings
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
-from app.schemas import ApplicationCreatedOut, ApplicationOut, ApplicationUpdateIn, RoleOut, SyncRegistriesIn, SyncRegistriesOut, UnregisteredApplicationOut
+from app.schemas import ApplicationOut, ApplicationUpdateIn, RoleOut, SyncRegistriesIn, SyncRegistriesOut, UnregisteredApplicationOut
 from app.services.common import app_kind, audit, check_realm, get_app, is_managed, managed_clients, remove_app_kind, save_app_kind, unmanaged_clients
-from app.services.onboarding import grant_central_admin, push_credentials
+from app.services.onboarding import grant_central_admin
 
 _config = Settings.get_config(strict=False)
 _logger = logging.getLogger(__name__)
@@ -38,7 +38,6 @@ class CatalogueController(BaseController):
         self.router.add_api_route("/applications/{realm}/{client_id}/enable", self.enable_application, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/update", self.update_application, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/delete", self.delete_application, methods=["POST"])
-        self.router.add_api_route("/applications/{realm}/{client_id}/credentials/push", self.push_application_credentials, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/list", self.list_roles, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/create", self.create_role, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/delete", self.delete_role, methods=["POST"])
@@ -102,25 +101,17 @@ class CatalogueController(BaseController):
                 "POST", f"/{body.realm}/clients", expect=(201,),
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
-                    "publicClient": is_registry, "serviceAccountsEnabled": not is_registry, "standardFlowEnabled": False,
+                    "publicClient": True, "serviceAccountsEnabled": False, "standardFlowEnabled": False,
                     "rootUrl": admin_api_url,
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
 
-        secret: str | None = None
-        if not is_registry:
-            secret = (await keycloak.request("GET", f"/{body.realm}/clients/{client_uuid}/client-secret")).json().get("value")
-
-        client = await keycloak.find_client(body.realm, body.client_id)
         try:
-            # Services authorize `/v1/admin/*` with OAN Administrator on their own client, so the role and the grant
-            # come before the credentials push. Registries use IAM_ADMIN on iam-staff-ui.
-            if is_registry:
-                pushed, note = False, "Registries take no credentials from RBAC."
-            else:
+            # Services authorize `/v1/admin/*` with OAN Administrator on their own client. Registries use IAM_ADMIN on
+            # iam-staff-ui. Neither gets credentials from RBAC: the service writes its roles with the operator's token.
+            if not is_registry:
                 await grant_central_admin(body.realm, client_uuid, p.sub)
-                pushed, note = await self._push_credentials(client, body.realm, secret, p.token)
         except RbacError as e:
             _logger.warning("Onboarding %s/%s failed (%s); %s the client", body.realm, body.client_id, e.code, "removing" if not existing else "restoring")
             if not existing:
@@ -138,22 +129,7 @@ class CatalogueController(BaseController):
         save_app_kind(body.realm, body.client_id, body.kind)
         audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": admin_api_url, "kind": body.kind})
         client = await get_app(body.realm, body.client_id)
-        return ok(ApplicationCreatedOut(
-            **ApplicationOut.of(body.realm, client).model_dump(), client_secret=secret, credentials_pushed=pushed, credentials_note=note,
-        ))
-
-    @staticmethod
-    async def _push_credentials(client: dict, realm: str, secret: str | None, token: str) -> tuple[bool, str | None]:
-        """The operator's token may predate the `OAN Administrator` grant, so a refusal is reported, not fatal: the
-        operator logs in again and pushes with `POST .../credentials/push`."""
-        if not secret:
-            return False, "The client is public and has no secret."
-        try:
-            await push_credentials(client, realm, secret, token)
-        except RbacError as e:
-            _logger.warning("Service refused the credentials of %s/%s: %s %s", realm, client["clientId"], e.code, e.message)
-            return False, f"The service refused the credentials ({e}). Sign in again and push them."
-        return True, None
+        return ok(ApplicationOut.of(body.realm, client))
 
     @staticmethod
     async def _iam_application_names(iam_staff_url: str | None, token: str) -> set[str] | None:
@@ -268,18 +244,6 @@ class CatalogueController(BaseController):
         remove_app_kind(realm, client_id)
         audit(p.username, "application.delete", f"{realm}/{client_id}", before={"client_id": client_id})
         return ok({"realm": realm, "client_id": client_id, "deleted": True})
-
-    async def push_application_credentials(self, realm: str, client_id: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
-        """Hand the service its Keycloak client credentials again, with the operator's current token."""
-        client = await get_app(realm, client_id)
-        if app_kind(realm, client_id) == "registry":
-            raise RbacError("NOT_A_SERVICE", "Registries take no credentials from RBAC", 409)
-        secret = (await keycloak.request("GET", f"/{realm}/clients/{client['id']}/client-secret")).json().get("value")
-        if not secret:
-            raise RbacError("NO_SECRET", "The client is public and has no secret", 409)
-        await push_credentials(client, realm, secret, p.token)
-        audit(p.username, "application.credentials.push", f"{realm}/{client_id}")
-        return ok({"realm": realm, "client_id": client_id, "credentials_pushed": True})
 
     # --- roles ------------------------------------------------------------------
     @staticmethod

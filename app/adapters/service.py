@@ -62,7 +62,6 @@ class ServiceAdapter:
     service prefix; a permission is a (doctype, right) pair, e.g. ("Farmer", "read"). Responses carry the payload in `data`.
 
     POST  /roles {role}                                  create
-    PUT   /credentials {realm, client_id, client_secret}  set the service's Keycloak admin client; needs write on OAN IAM Service
     DELETE /permissions {role, doctype, permlevel}       remove one rule; a role with rules cannot be deleted
     DELETE /roles/{role}                                 delete
     GET  /permissions?role=&doctype=                    rows (one per role, level) with a 0/1 per right
@@ -93,10 +92,6 @@ class ServiceAdapter:
         if r.status_code >= 400:
             raise RbacError("SERVICE_ERROR", f"{method} {path} -> {r.status_code}: {r.text[:300]}", 502)
         return r.json() if r.content else {}
-
-    async def set_credentials(self, realm: str, client_id: str, client_secret: str) -> None:
-        """Hand the application's own Keycloak client to the service as its admin client, so it can mirror roles into Keycloak."""
-        await self.request("PUT", "/credentials", json={"realm": realm, "client_id": client_id, "client_secret": client_secret})
 
     async def create_role(self, name: str) -> None:
         await self.request("POST", "/roles", json={"role": name})
