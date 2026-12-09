@@ -1,7 +1,6 @@
-"""Finishing a service's registration: its `OAN Administrator` client role, who holds it, and its admin credentials.
+"""Finishing a service's registration: its `OAN Administrator` client role and who holds it.
 Everything is done with the signed-in operator's own token."""
 
-from app.adapters.service import ServiceAdapter
 from app.config import Settings
 from app.keycloak import keycloak
 
@@ -15,9 +14,3 @@ async def grant_central_admin(realm: str, client_uuid: str, operator_id: str) ->
     role = await keycloak.client_role(realm, client_uuid, CENTRAL_ADMIN_ROLE)
     if realm == _config.auth_realm:
         await keycloak.add_client_roles(realm, operator_id, client_uuid, [role])
-
-
-async def push_credentials(client: dict, realm: str, secret: str, token: str) -> None:
-    """Hand the client's own credentials to the service, as the operator."""
-    async with ServiceAdapter(client, token) as svc:
-        await svc.set_credentials(realm, client["clientId"], secret)

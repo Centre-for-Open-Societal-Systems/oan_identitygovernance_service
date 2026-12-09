@@ -120,7 +120,7 @@ Backend settings: `RBAC_SSO_IAM_URL`, `RBAC_SSO_PROVIDER_ID`, plus `RBAC_IAM_ISS
 Operators act with their own Keycloak rights. Every Keycloak call uses the signed-in operator's token, so `central-rbac` has no admin identity of its own, and the three `rbac-admin`, `rbac-operator` and `rbac-viewer` roles are gone. The backend checks the operator's `realm-management` roles per route (`view-clients` or `manage-clients` for reads of applications and roles, `manage-clients` for writes, the same with `users` for users and grants), and Keycloak enforces them again. This replaces section 4B.2 and the seed: with no service account and no human at startup there is nothing to run it as, and seeded services are finished by onboarding them from the catalogue.
 
 Consequences:
-- The operator's token is issued before they get `OAN Administrator` on a new client, so the credentials push at onboarding may be refused. Onboarding now reports that (`credentials_pushed: false`) instead of rolling back, and `POST /applications/{realm}/{client_id}/credentials/push` retries it after a fresh login.
+- Onboarding no longer hands the service any Keycloak credentials, and new clients get no service account. The service mirrors a role into Keycloak with the operator's own token (`oan_auth_service` uses the caller's bearer token when its login option has no admin client), so the operator needs `manage-clients` in the realm.
 - Onboarding a service needs `manage-clients` and `manage-users`, because it also grants the operator the admin role.
 - A token can only administer its own realm, so the UI's `central-rbac` client and the operator must be in the realm being managed. The client needs "Full scope allowed" so `realm-management` roles reach the token.
 
