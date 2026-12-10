@@ -258,10 +258,6 @@ class CatalogueController(BaseController):
         reps = await keycloak.list_client_roles(realm, client["id"])
         return ok([RoleOut(client_id=client_id, name=r["name"], description=r.get("description")) for r in reps])
 
-    @staticmethod
-    async def _find_role(realm: str, client: dict, name: str) -> dict | None:
-        return next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == name), None)
-
     async def create_role(self, realm: str, client_id: str, body: schemas.RoleIn, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Section 3.2: the service/registry creates the role; registries also mirror the role into Keycloak."""
         client = await get_app(realm, client_id)
@@ -272,20 +268,12 @@ class CatalogueController(BaseController):
         if app_kind(realm, client_id) == "registry":
             await keycloak.create_client_role(realm, client["id"], body.name)
         audit(p.username, "role.create", f"{realm}/{client_id}/{body.name}")
-        rep = await self._find_role(realm, client, body.name)
-        if not rep:
-            # The service did not mirror the role (its admin client is unset or unusable), so write it with the operator's token.
-            _logger.warning(
-                "%s/%s created role %s but did not mirror it into Keycloak; creating it as %s. Check the service's admin_client_id/admin_client_secret.",
-                realm, client_id, body.name, p.username,
-            )
-            await keycloak.create_client_role(realm, client["id"], body.name)
-            audit(p.username, "role.create.keycloak_fallback", f"{realm}/{client_id}/{body.name}")
-            rep = await self._find_role(realm, client, body.name)
+        rep = next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == body.name), None)
         if not rep:
             raise RbacError(
                 "KEYCLOAK_ROLE_MISSING",
-                f"{client_id} created {body.name} but it is not in its Keycloak client, and creating it with your token failed",
+                f"{client_id} created {body.name} but not in its Keycloak client; set admin_client_id and "
+                "admin_client_secret on the service's login option",
                 502,
             )
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
