@@ -23,3 +23,11 @@ image:
 # The QA edge is APISIX, not Istio; route the host to this Service from the gateway chart.
 istio:
   enabled: false
+
+# Username and password sign-in through the staff IAM (POST /auth/sso/login). Provider 1 is the Keycloak `staff`
+# realm login (client staff-portal); the identitygovernance-ui posts credentials here because it has no client secret.
+envVars:
+  RBAC_SSO_IAM_URL: https://staff-iam.qa.oanstaging.com
+  RBAC_SSO_PROVIDER_ID: '1'
+  RBAC_IAM_ISSUER: https://keycloak.qa.oanstaging.com/realms/staff
+  RBAC_IAM_CLIENT_ID: staff-portal
