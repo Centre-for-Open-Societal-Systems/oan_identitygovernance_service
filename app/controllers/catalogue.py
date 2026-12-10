@@ -272,8 +272,8 @@ class CatalogueController(BaseController):
         if not rep:
             raise RbacError(
                 "KEYCLOAK_ROLE_MISSING",
-                f"{client_id} created {body.name} but not in its Keycloak client; set admin_client_id and "
-                "admin_client_secret on the service's login option",
+                f"{client_id} created {body.name} but it is not in its Keycloak client; the service did not write it with "
+                "your token: check the service mirrors roles with the caller's token and that you hold manage-clients in the realm",
                 502,
             )
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
