@@ -1,15 +1,22 @@
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 from app.services.common import app_kind
 
 AppKind = Literal["service", "registry"]
 
 
+class SsoLoginIn(BaseModel):
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+
 class ApplicationIn(BaseModel):
     realm: str
-    client_id: str = Field(pattern=r"^[A-Za-z0-9._-]+$")  # the Keycloak clientId, one per service
+    # The Keycloak clientId, one per service. For a service it may be left out: it is then read from the service's
+    # login option keyed by `realm` (see ServiceAdapter discovery). Registries must give it.
+    client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]+$")
     description: str | None = None  # stored on the Keycloak client
     admin_api_url: str  # the service's or registry's admin API URL; stored as the client's root URL
     kind: AppKind = "service"
@@ -51,6 +58,21 @@ class UserIn(BaseModel):
     location_codes: list[str] = []
     roles: list[RoleRef] = []
     send_invite: bool = True
+    # A password the user must change at first login. Set one, or ask for a generated one (returned once, never stored).
+    # Either replaces the invite email, which only goes out when neither is given and `send_invite` is true.
+    temporary_password: str | None = Field(default=None, min_length=8)
+    generate_temporary_password: bool = False
+
+    @model_validator(mode="after")
+    def _one_password(self):
+        if self.temporary_password and self.generate_temporary_password:
+            raise ValueError("Give temporary_password or generate_temporary_password, not both")
+        return self
+
+
+class PasswordResetIn(BaseModel):
+    """Leave `password` empty to have one generated."""
+    password: str | None = Field(default=None, min_length=8)
 
 
 class BulkUsersIn(BaseModel):
@@ -85,13 +107,6 @@ class ApplicationOut(BaseModel):
             realm=realm, client_id=client["clientId"], admin_api_url=client.get("rootUrl") or None,
             description=client.get("description") or None, enabled=client.get("enabled", True),
         )
-
-
-class ApplicationCreatedOut(ApplicationOut):
-    client_secret: str | None  # None for a public client
-    client_secret_note: str = "Shown once. Not stored."
-    credentials_pushed: bool = False  # the service accepted the client id and secret
-    credentials_note: str | None = None  # why not, when it did not: set admin_client_id and admin_client_secret by hand
 
 
 class UnregisteredApplicationOut(BaseModel):
@@ -141,3 +156,7 @@ class UserOut(BaseModel):
             first_name=rep.get("firstName"), last_name=rep.get("lastName"), enabled=rep.get("enabled", True),
             location_codes=(rep.get("attributes") or {}).get("location_codes", []),
         )
+
+
+class UserCreatedOut(UserOut):
+    temporary_password: str | None = None  # only when one was generated; shown once

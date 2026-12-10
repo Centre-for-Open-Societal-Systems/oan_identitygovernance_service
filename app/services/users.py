@@ -1,8 +1,11 @@
 """User writes shared by the single and bulk endpoints. Users live in Keycloak; nothing about a user is stored here."""
 
+import secrets
+import string
+
 from app.envelope import RbacError
 from app.keycloak import keycloak
-from app.schemas import UserOut
+from app.schemas import UserCreatedOut, UserOut
 from app.services.common import audit, check_realm, get_app
 
 
@@ -20,7 +23,19 @@ async def _kc_role_reps(realm: str, client: dict, names: list[str]) -> list[dict
     return [by_name[n] for n in names]
 
 
-async def create_user(actor: str, data: dict) -> UserOut:
+def generate_password(length: int = 16) -> str:
+    """A random password with at least one lower-case letter, upper-case letter, digit and symbol."""
+    pools = (string.ascii_lowercase, string.ascii_uppercase, string.digits, "!@#$%^&*-_")
+    chars = [secrets.choice(p) for p in pools] + [secrets.choice("".join(pools)) for _ in range(length - len(pools))]
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
+
+
+def _temporary(password: str) -> dict:
+    return {"type": "password", "value": password, "temporary": True}
+
+
+async def create_user(actor: str, data: dict) -> UserCreatedOut:
     """Section 4: validate, create in Keycloak, map roles, invite, audit."""
     realm = data["realm"]
     check_realm(realm)
@@ -32,10 +47,15 @@ async def create_user(actor: str, data: dict) -> UserOut:
         "enabled": True, "groups": data.get("groups", []),
         "attributes": {"location_codes": data.get("location_codes", [])},
     }
+    # Sent with the user, so a password the realm's policy refuses means no user is created.
+    password = data.get("temporary_password") or (generate_password() if data.get("generate_temporary_password") else None)
+    if password:
+        body["credentials"] = [_temporary(password)]
     r = await keycloak.request("POST", f"/{realm}/users", json=body, expect=(201, 409))
     if r.status_code == 201:
         kc_id = r.headers["Location"].rsplit("/", 1)[1]
-    else:  # already exists: re-running is safe
+    else:  # already exists: re-running is safe, and an existing user's password is left alone
+        password = None
         found = await keycloak.request("GET", f"/{realm}/users", params={"email": data.get("email", ""), "exact": "true"})
         if not found.json():
             raise RbacError("KEYCLOAK_CONFLICT", "Username or email already used by another user", 409)
@@ -46,11 +66,23 @@ async def create_user(actor: str, data: dict) -> UserOut:
         by_app.setdefault(client["id"], (client, []))[1].append(name)
     for client, names in by_app.values():
         await keycloak.add_client_roles(realm, kc_id, client["id"], await _kc_role_reps(realm, client, names))
-    if data.get("send_invite", True):
+    if data.get("send_invite", True) and not data.get("temporary_password") and not data.get("generate_temporary_password"):
         await keycloak.request("PUT", f"/{realm}/users/{kc_id}/execute-actions-email", json=["UPDATE_PASSWORD", "VERIFY_EMAIL"])
 
     audit(actor, "user.create", f"{realm}/{data['username']}", after={"keycloak_id": kc_id, "roles": [f"{c['clientId']}/{n}" for n, c in resolved]})
-    return UserOut.of(await keycloak.get_user(realm, kc_id))
+    generated = password if data.get("generate_temporary_password") else None
+    return UserCreatedOut(**UserOut.of(await keycloak.get_user(realm, kc_id)).model_dump(), temporary_password=generated)
+
+
+async def reset_password(actor: str, realm: str, user_id: str, password: str | None) -> dict:
+    """Give an existing user a new temporary password, which they must change at their next login. The password is
+    returned only when it was generated here."""
+    check_realm(realm)
+    user = await keycloak.get_user(realm, user_id)
+    value = password or generate_password()
+    await keycloak.request("PUT", f"/{realm}/users/{user_id}/reset-password", json=_temporary(value), expect=(204,))
+    audit(actor, "user.password.reset", f"{realm}/{user.get('username')}")
+    return {"id": user_id, "username": user.get("username"), "temporary_password": None if password else value}
 
 
 async def set_status(actor: str, realm: str, user_id: str, enabled: bool) -> UserOut:

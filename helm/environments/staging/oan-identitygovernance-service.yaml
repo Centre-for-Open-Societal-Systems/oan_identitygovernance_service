@@ -1,6 +1,6 @@
 # Values for the oan-identitygovernance-service chart (helm/oan-identitygovernance-service).
 # Target: the QA RKE2 node (qa.oanstaging.com), the staging environment, installed by the Jenkins stage
-# "staging → QA cluster (helm)" (ci/deploy-helm-dev.sh with DEPLOY_ENV=staging).
+# "staging → QA cluster (helm)" (ci/deploy-helm.sh with DEPLOY_ENV=staging).
 #
 # Set at install, not here:
 # - image.tag: the promoted Jenkins tag `<version>-staging.<build>`

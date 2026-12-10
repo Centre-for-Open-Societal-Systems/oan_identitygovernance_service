@@ -5,19 +5,25 @@ The browser never sees the client secret. Tokens live in httpOnly cookies.
 
 import base64
 import hashlib
+import logging
 import secrets
+import time
 from urllib.parse import urlencode
 
 import httpx
 from fastapi import Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.auth import ACCESS_COOKIE, DIRECT_ISSUER, REFRESH_COOKIE, Principal, current_principal
+from app.auth import ACCESS_COOKIE, ANY_ADMIN_ROLE, DIRECT_ISSUER, REALM_MANAGEMENT, REFRESH_COOKIE, Principal, current_principal, decode
 from app.config import Settings
 from app.envelope import RbacError, ok
+from app.schemas import SsoLoginIn
+from app.services import sso
 from openg2p_fastapi_common.controller import BaseController
 
 _config = Settings.get_config(strict=False)
+_logger = logging.getLogger(__name__)
 
 
 _OAUTH_COOKIE = "rbac_oauth"
@@ -68,6 +74,7 @@ async def _token(data: dict) -> dict:
     except httpx.HTTPError as e:
         raise RbacError("KEYCLOAK_UNREACHABLE", str(e), 502)
     if r.status_code != 200:
+        _logger.warning("Keycloak token endpoint refused %s: %s %s", data.get("grant_type"), r.status_code, r.text[:200])
         raise RbacError(
             "LOGIN_FAILED", f"Token exchange refused ({r.status_code})", 401
         )
@@ -84,6 +91,7 @@ class AuthController(BaseController):
         self.router.add_api_route("/refresh", self.refresh, methods=["POST"])
         self.router.add_api_route("/logout", self.logout, methods=["POST"])
         self.router.add_api_route("/me", self.me, methods=["GET"])
+        self.router.add_api_route("/sso/login", self.sso_login, methods=["POST"])
 
     async def login(self):
         state = secrets.token_urlsafe(24)
@@ -163,10 +171,24 @@ class AuthController(BaseController):
                             "refresh_token": rt,
                         },
                     )
-            except httpx.HTTPError:
-                pass
+            except httpx.HTTPError as e:
+                _logger.warning("Could not end the Keycloak session on logout: %s", e)
         resp = JSONResponse(ok({"logged_out": True}))
         _clear(resp)
+        return resp
+
+    async def sso_login(self, body: SsoLoginIn):
+        """Username and password sign-in through the staff IAM, for deployments with no client secret of their own. The
+        access token goes back in the body (for a backend-for-frontend) and in the `rbac_access` cookie. IAM gives no
+        refresh token here, so the session ends when the token does."""
+        token = await sso.login(body.username.strip(), body.password)
+        claims = await run_in_threadpool(decode, token)
+        roles = set(claims.get("resource_access", {}).get(REALM_MANAGEMENT, {}).get("roles", []))
+        if not roles & ANY_ADMIN_ROLE:
+            raise RbacError("FORBIDDEN", "This account is not allowed to manage RBAC", 403)
+        expires_in = max(int(claims.get("exp", 0) - time.time()), 1)
+        resp = JSONResponse(ok({"access_token": token, "expires_in": expires_in, "username": claims.get("preferred_username")}))
+        _set(resp, ACCESS_COOKIE, token, expires_in)
         return resp
 
     async def me(self, p: Principal = Depends(current_principal)):

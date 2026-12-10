@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# deploy-helm-dev.sh - Install or upgrade the `identitygovernance` Helm release on the oan_dev k3s node
-# Called by Jenkins for develop branch deployments, after "Package chart"
+# deploy-helm.sh - Install or upgrade the `identitygovernance` Helm release (dev: oan_dev k3s node, staging: QA cluster)
+# Called by Jenkins after "Package chart": develop deploys dev, the staging branch deploys staging (DEPLOY_ENV=staging)
 #
 # Runs on the deploy agent with the kubeconfig of the deployer ServiceAccount (Jenkins binds it as
 # KUBECONFIG); the agent needs helm and kubectl, no AWS access: the node pulls from ECR with its own IAM role.
@@ -8,7 +8,6 @@
 # oan-helm's environments/dev/values/oan-cluster-access.yaml.
 # Prerequisites in the release namespace, created outside Git:
 # - Secret central-rbac-keycloak-client (key client_secret): secret of the `central-rbac` Keycloak client
-# - Secret commons-postgresql (key postgres-password): read by the postgres-init subchart
 set -euo pipefail
 
 : "${KUBECONFIG:?KUBECONFIG is required (credential oan-dev-kubeconfig)}"
@@ -32,4 +31,4 @@ helm upgrade --install "${RELEASE}" "${CHART_TGZ}" \
   --set image.tag="${IMMUTABLE_TAG}" \
   --wait --timeout 10m
 
-kubectl -n "${NS}" rollout status "deployment/${RELEASE}-oan-identitygovernance-service" --timeout=5m
+kubectl -n "${NS}" rollout status deployment -l "app.kubernetes.io/instance=${RELEASE}" --timeout=5m

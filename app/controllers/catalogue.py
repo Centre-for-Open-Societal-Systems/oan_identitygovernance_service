@@ -1,3 +1,4 @@
+import logging
 from typing import get_args
 
 from fastapi import Depends
@@ -5,16 +6,17 @@ from openg2p_fastapi_common.controller import BaseController
 
 from app import schemas
 from app.adapters.registry import RegistryAdapter
-from app.adapters.service import ServiceAdapter, _service_admin_url
-from app.auth import OPERATOR, VIEWER, Principal, require
+from app.adapters.service import ServiceAdapter, _service_admin_url, discover_application
+from app.auth import READ_CLIENTS, WRITE_CLIENTS, WRITE_USERS, Principal, require
 from app.config import Settings
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
-from app.schemas import ApplicationCreatedOut, ApplicationOut, ApplicationUpdateIn, RoleOut, SyncRegistriesIn, SyncRegistriesOut, UnregisteredApplicationOut
+from app.schemas import ApplicationOut, ApplicationUpdateIn, RoleOut, SyncRegistriesIn, SyncRegistriesOut, UnregisteredApplicationOut
 from app.services.common import app_kind, audit, check_realm, get_app, is_managed, managed_clients, remove_app_kind, save_app_kind, unmanaged_clients
+from app.services.onboarding import grant_central_admin
 
 _config = Settings.get_config(strict=False)
-CENTRAL_ADMIN_ROLE = "OAN Administrator"
+_logger = logging.getLogger(__name__)
 
 
 class CatalogueController(BaseController):
@@ -27,6 +29,7 @@ class CatalogueController(BaseController):
         self.router.tags += ["catalogue"]
         self.router.add_api_route("/realms/list", self.list_realms, methods=["GET"])
         self.router.add_api_route("/applications/kinds", self.list_application_kinds, methods=["GET"])
+        self.router.add_api_route("/applications/discover", self.discover, methods=["GET"])
         self.router.add_api_route("/applications/create", self.create_application, methods=["POST"])
         self.router.add_api_route("/applications/list", self.list_applications, methods=["GET"])
         self.router.add_api_route("/applications/unregistered", self.list_unregistered_applications, methods=["GET"])
@@ -43,19 +46,41 @@ class CatalogueController(BaseController):
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions/delete", self.delete_role_permissions, methods=["POST"])
 
     # --- realms ---------------------------------------------------------------
-    async def list_realms(self, _: Principal = Depends(require(VIEWER, OPERATOR))):
+    async def list_realms(self, _: Principal = Depends(require(*READ_CLIENTS))):
         """The realms RBAC manages: the `managed_realms` setting."""
         return ok([{"name": r} for r in _config.managed_realms])
 
     # --- applications -----------------------------------------------------------
-    async def list_application_kinds(self, _: Principal = Depends(require(VIEWER, OPERATOR))):
+    async def list_application_kinds(self, _: Principal = Depends(require(*READ_CLIENTS))):
         """Supported application kinds (`service` and `registry`)."""
         return ok([{"name": k} for k in get_args(schemas.AppKind)])
-    async def create_application(self, body: schemas.ApplicationIn, p: Principal = Depends(require(OPERATOR))):
+
+    async def discover(self, admin_api_url: str, realm: str | None = None, _: Principal = Depends(require(*WRITE_CLIENTS))):
+        """The client a service manages in `realm`, from its own login options, so onboarding needs only its URL."""
+        realm = check_realm(realm or _config.auth_realm)
+        return ok({"realm": realm, "client_id": await discover_application(admin_api_url, realm)})
+
+    async def create_application(self, body: schemas.ApplicationIn, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Section 3.1. Creates the service's client, or takes over an existing one: marks it as managed and sets its
         root URL to the admin API. The root URL also resolves the client's relative redirect URIs, so a client people
         log in through must not be registered. The client secret is returned once and never stored."""
         check_realm(body.realm)
+        if body.kind == "service" and not p.roles.intersection(WRITE_USERS):
+            raise RbacError("FORBIDDEN", "Onboarding a service also grants the operator its admin role, which needs manage-users", 403)
+        if body.kind == "registry" and not body.client_id:
+            raise RbacError("CLIENT_ID_REQUIRED", "A registry needs a client_id", 422)
+        if body.kind == "service":
+            try:
+                found = await discover_application(body.admin_api_url, body.realm)
+            except RbacError as e:
+                # A service that does not report its client for this realm can still be onboarded when the caller names it.
+                if e.code not in ("DISCOVERY_UNSUPPORTED", "NO_REALM_LOGIN_OPTION", "NO_APPLICATION") or not body.client_id:
+                    raise
+                _logger.info("Discovery found no client for %s (%s); onboarding with client_id %s", body.admin_api_url, e.code, body.client_id)
+            else:
+                if body.client_id and body.client_id != found:
+                    raise RbacError("CLIENT_ID_MISMATCH", f"The service manages '{found}' in {body.realm}, not '{body.client_id}'", 409)
+                body.client_id = found
         existing = await keycloak.find_client(body.realm, body.client_id)
         if existing and is_managed(body.realm, body.client_id):
             raise RbacError("APP_EXISTS", "Application already registered in this realm", 409)
@@ -76,58 +101,35 @@ class CatalogueController(BaseController):
                 "POST", f"/{body.realm}/clients", expect=(201,),
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
-                    "publicClient": is_registry, "serviceAccountsEnabled": not is_registry, "standardFlowEnabled": False,
+                    "publicClient": True, "serviceAccountsEnabled": False, "standardFlowEnabled": False,
                     "rootUrl": admin_api_url,
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
 
-        secret: str | None = None
-        if not is_registry:
-            secret = (await keycloak.request("GET", f"/{body.realm}/clients/{client_uuid}/client-secret")).json().get("value")
-
-        client = await keycloak.find_client(body.realm, body.client_id)
         try:
-            pushed, note = await self._push_credentials(client, body.realm, body.client_id, secret, p.token, is_registry)
-        except RbacError:
+            # Services authorize `/v1/admin/*` with OAN Administrator on their own client. Registries use IAM_ADMIN on
+            # iam-staff-ui. Neither gets credentials from RBAC: the service writes its roles with the operator's token.
+            if not is_registry:
+                await grant_central_admin(body.realm, client_uuid, p.sub)
+        except RbacError as e:
+            _logger.warning("Onboarding %s/%s failed (%s); %s the client", body.realm, body.client_id, e.code, "removing" if not existing else "restoring")
             if not existing:
                 try:
                     await keycloak.request("DELETE", f"/{body.realm}/clients/{client_uuid}", expect=(204, 404))
-                except RbacError:
-                    pass
+                except RbacError as e2:
+                    _logger.error("Could not remove the client %s/%s after the failed onboarding: %s", body.realm, body.client_id, e2.message)
             else:
                 try:
                     await keycloak.request("PUT", f"/{body.realm}/clients/{client_uuid}", json=existing)
-                except RbacError:
-                    pass
+                except RbacError as e2:
+                    _logger.error("Could not restore the client %s/%s after the failed onboarding: %s", body.realm, body.client_id, e2.message)
             raise
-
-        # Services use OAN Administrator on their own client to authorize `/v1/admin/*`; registries use IAM_ADMIN on iam-staff-ui.
-        if not is_registry:
-            await keycloak.create_client_role(body.realm, client_uuid, CENTRAL_ADMIN_ROLE)
-            if body.realm == _config.auth_realm:
-                role = next(r for r in await keycloak.list_client_roles(body.realm, client_uuid) if r["name"] == CENTRAL_ADMIN_ROLE)
-                await keycloak.add_client_roles(body.realm, p.sub, client_uuid, [role])
 
         save_app_kind(body.realm, body.client_id, body.kind)
         audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": admin_api_url, "kind": body.kind})
         client = await get_app(body.realm, body.client_id)
-        return ok(ApplicationCreatedOut(
-            **ApplicationOut.of(body.realm, client).model_dump(), client_secret=secret, credentials_pushed=pushed, credentials_note=note,
-        ))
-
-    @staticmethod
-    async def _push_credentials(
-        client: dict, realm: str, client_id: str, secret: str | None, token: str, is_registry: bool,
-    ) -> tuple[bool, str | None]:
-        """For services, require the admin API to accept credentials; registries need no secret or credential push."""
-        if is_registry:
-            return False, "Registries take no credentials from RBAC."
-        if not secret:
-            return False, "The client is public and has no secret."
-        async with ServiceAdapter(client, token) as svc:
-            await svc.set_credentials(realm, client_id, secret)
-        return True, None
+        return ok(ApplicationOut.of(body.realm, client))
 
     @staticmethod
     async def _iam_application_names(iam_staff_url: str | None, token: str) -> set[str] | None:
@@ -136,17 +138,18 @@ class CatalogueController(BaseController):
         try:
             async with RegistryAdapter({"clientId": _config.keycloak_client_id, "rootUrl": iam_staff_url}, token) as reg:
                 return await reg.list_application_mnemonics()
-        except RbacError:
+        except RbacError as e:
+            _logger.warning("Could not list the applications in IAM at %s: %s %s", iam_staff_url, e.code, e.message)
             return None
 
-    async def list_applications(self, realm: str | None = None, kind: schemas.AppKind | None = None, _: Principal = Depends(require(VIEWER, OPERATOR))):
+    async def list_applications(self, realm: str | None = None, kind: schemas.AppKind | None = None, _: Principal = Depends(require(*READ_CLIENTS))):
         realms = [check_realm(realm)] if realm else _config.managed_realms
         apps = [ApplicationOut.of(r, c) for r in realms for c in await managed_clients(r)]
         if kind is not None:
             apps = [a for a in apps if a.kind == kind]
         return ok(apps)
 
-    async def list_unregistered_applications(self, realm: str | None = None, iam_staff_url: str | None = None, p: Principal = Depends(require(VIEWER, OPERATOR))):
+    async def list_unregistered_applications(self, realm: str | None = None, iam_staff_url: str | None = None, p: Principal = Depends(require(*READ_CLIENTS))):
         """Keycloak clients in managed realms not yet onboarded in central RBAC."""
         realms = [check_realm(realm)] if realm else _config.managed_realms
         iam_names = await self._iam_application_names(iam_staff_url, p.token)
@@ -167,7 +170,7 @@ class CatalogueController(BaseController):
                 ))
         return ok(out)
 
-    async def sync_registries(self, body: SyncRegistriesIn, p: Principal = Depends(require(OPERATOR))):
+    async def sync_registries(self, body: SyncRegistriesIn, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Onboard all active registry applications from IAM that have a matching Keycloak client."""
         realm = check_realm(body.realm or _config.auth_realm)
         iam_url = body.admin_api_url.rstrip("/")
@@ -208,15 +211,15 @@ class CatalogueController(BaseController):
         audit(p.username, action, f"{realm}/{client_id}", before={"enabled": client.get("enabled", True)}, after={"enabled": enabled})
         return ok(ApplicationOut.of(realm, {**client, "enabled": enabled}))
 
-    async def disable_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
+    async def disable_application(self, realm: str, client_id: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Disabling the Keycloak client is the enforcement: no token can be issued for it."""
         return await self._set_application_enabled(realm, client_id, False, p)
 
-    async def enable_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
+    async def enable_application(self, realm: str, client_id: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Re-enable a disabled application's Keycloak client."""
         return await self._set_application_enabled(realm, client_id, True, p)
 
-    async def update_application(self, realm: str, client_id: str, body: ApplicationUpdateIn, p: Principal = Depends(require(OPERATOR))):
+    async def update_application(self, realm: str, client_id: str, body: ApplicationUpdateIn, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Update an application's description or admin API URL (and IAM metadata for registries)."""
         client = await get_app(realm, client_id)
         rep = {**client}
@@ -231,7 +234,7 @@ class CatalogueController(BaseController):
         audit(p.username, "application.update", f"{realm}/{client_id}", after=body.model_dump(exclude_none=True))
         return ok(ApplicationOut.of(realm, rep))
 
-    async def delete_application(self, realm: str, client_id: str, p: Principal = Depends(require(OPERATOR))):
+    async def delete_application(self, realm: str, client_id: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Delete an application from IAM (if registry), Keycloak, and central RBAC."""
         client = await get_app(realm, client_id)
         if app_kind(realm, client_id) == "registry":
@@ -249,13 +252,13 @@ class CatalogueController(BaseController):
             return RegistryAdapter(client, token)
         return ServiceAdapter(client, token)
 
-    async def list_roles(self, realm: str, client_id: str, _: Principal = Depends(require(VIEWER, OPERATOR))):
+    async def list_roles(self, realm: str, client_id: str, _: Principal = Depends(require(*READ_CLIENTS))):
         """The client roles of the application in Keycloak, whoever created them."""
         client = await get_app(realm, client_id)
         reps = await keycloak.list_client_roles(realm, client["id"])
         return ok([RoleOut(client_id=client_id, name=r["name"], description=r.get("description")) for r in reps])
 
-    async def create_role(self, realm: str, client_id: str, body: schemas.RoleIn, p: Principal = Depends(require(OPERATOR))):
+    async def create_role(self, realm: str, client_id: str, body: schemas.RoleIn, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Section 3.2: the service/registry creates the role; registries also mirror the role into Keycloak."""
         client = await get_app(realm, client_id)
         if not client.get("enabled", True):
@@ -269,13 +272,13 @@ class CatalogueController(BaseController):
         if not rep:
             raise RbacError(
                 "KEYCLOAK_ROLE_MISSING",
-                f"{client_id} created {body.name} but not in its Keycloak client; set admin_client_id and "
-                "admin_client_secret on the service's login option",
+                f"{client_id} created {body.name} but it is not in its Keycloak client; the service did not write it with "
+                "your token: check the service mirrors roles with the caller's token and that you hold manage-clients in the realm",
                 502,
             )
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
 
-    async def delete_role(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(OPERATOR))):
+    async def delete_role(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """The service/registry deletes the role and its Keycloak client role."""
         client = await get_app(realm, client_id)
         async with self._adapter(realm, client, p.token) as svc:
@@ -285,13 +288,13 @@ class CatalogueController(BaseController):
         audit(p.username, "role.delete", f"{realm}/{client_id}/{name}")
         return ok({"client_id": client_id, "name": name})
 
-    async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(VIEWER, OPERATOR))):
+    async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(*READ_CLIENTS))):
         """Read live from the managed service or registry; `resource` limits it to one doctype/resource."""
         client = await get_app(realm, client_id)
         async with self._adapter(realm, client, p.token) as svc:
             return ok(await svc.get_permissions(name, resource))
 
-    async def set_role_permissions(self, realm: str, client_id: str, name: str, body: schemas.RolePermissionsIn, p: Principal = Depends(require(OPERATOR))):
+    async def set_role_permissions(self, realm: str, client_id: str, name: str, body: schemas.RolePermissionsIn, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Section 3.3: the service/registry decides what may be granted and is the source of truth for what is."""
         pairs = sorted({(x.resource, x.action, x.permlevel) for x in body.permissions})
         wanted = [{"resource": r, "action": a, "permlevel": l} for r, a, l in pairs]
@@ -302,7 +305,7 @@ class CatalogueController(BaseController):
         audit(p.username, "role.permissions.set", f"{realm}/{client_id}/{name}", before={"count": len(before)}, after={"permissions": pairs})
         return ok(wanted)
 
-    async def delete_role_permissions(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(OPERATOR))):
+    async def delete_role_permissions(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
         """Clear all permissions for a role in the service or registry."""
         client = await get_app(realm, client_id)
         async with self._adapter(realm, client, p.token) as svc:
