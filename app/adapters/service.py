@@ -97,11 +97,7 @@ class ServiceAdapter:
         await self.request("POST", "/roles", json={"role": name})
 
     async def delete_role(self, name: str) -> None:
-        """The service refuses to delete a role its permission rules still link to, so remove the rules first."""
-        rows = (await self.request("GET", "/permissions", params={"role": name})).get("data") or []
-        for r in rows:
-            if not r.get("if_owner"):
-                await self.request("DELETE", "/permissions", params={"role": name, "doctype": r["doctype"], "permlevel": r.get("permlevel") or 0})
+        """The service deletes the role with its permission rules and its Keycloak client role in one request."""
         await self.request("DELETE", f"/roles/{name}")
 
     async def has_role(self, name: str) -> bool:
