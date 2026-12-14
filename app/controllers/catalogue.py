@@ -19,6 +19,19 @@ _config = Settings.get_config(strict=False)
 _logger = logging.getLogger(__name__)
 
 
+def _metadata_urls(backend_url: str | None, frontend_url: str | None) -> dict:
+    """The client's admin URL (backend) and home URL (frontend), for the ones given; an empty string clears one."""
+    out = {}
+    for field, key, url in (("backend_url", "adminUrl", backend_url), ("frontend_url", "baseUrl", frontend_url)):
+        if url is None:
+            continue
+        url = url.strip().rstrip("/")
+        if url and not url.startswith(("https://", "http://")):
+            raise RbacError("BAD_URL", f"{field} must be an http(s) URL", 422)
+        out[key] = url
+    return out
+
+
 class CatalogueController(BaseController):
     """An application is a Keycloak client of one service: RBAC marks it as managed and keeps the service's admin
     API URL as its root URL. Its roles are the client's roles; their permissions live in the service. Nothing about
@@ -87,12 +100,13 @@ class CatalogueController(BaseController):
 
         is_registry = body.kind == "registry"
         admin_api_url = body.admin_api_url.rstrip("/") if is_registry else _service_admin_url(body.admin_api_url)
+        meta_urls = _metadata_urls(body.backend_url, body.frontend_url)
         if is_registry:
             async with RegistryAdapter({"clientId": body.client_id, "rootUrl": admin_api_url}, p.token) as reg:
                 await reg.ensure_application(description=body.description)
         if existing:
             client_uuid = existing["id"]
-            rep = {**existing, "rootUrl": admin_api_url}
+            rep = {**existing, "rootUrl": admin_api_url, **meta_urls}
             if body.description is not None:
                 rep["description"] = body.description
             await keycloak.request("PUT", f"/{body.realm}/clients/{client_uuid}", json=rep)
@@ -102,7 +116,7 @@ class CatalogueController(BaseController):
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
                     "publicClient": True, "serviceAccountsEnabled": False, "standardFlowEnabled": False,
-                    "rootUrl": admin_api_url,
+                    "rootUrl": admin_api_url, **meta_urls,
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
@@ -127,7 +141,7 @@ class CatalogueController(BaseController):
             raise
 
         save_app_kind(body.realm, body.client_id, body.kind)
-        audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": admin_api_url, "kind": body.kind})
+        audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": admin_api_url, **body.model_dump(include={"backend_url", "frontend_url"}, exclude_none=True), "kind": body.kind})
         client = await get_app(body.realm, body.client_id)
         return ok(ApplicationOut.of(body.realm, client))
 
@@ -225,6 +239,7 @@ class CatalogueController(BaseController):
         rep = {**client}
         if body.admin_api_url is not None:
             rep["rootUrl"] = body.admin_api_url.rstrip("/") if app_kind(realm, client_id) == "registry" else _service_admin_url(body.admin_api_url)
+        rep.update(_metadata_urls(body.backend_url, body.frontend_url))
         if body.description is not None:
             rep["description"] = body.description
         if app_kind(realm, client_id) == "registry" and body.description is not None:

@@ -19,12 +19,16 @@ class ApplicationIn(BaseModel):
     client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]+$")
     description: str | None = None  # stored on the Keycloak client
     admin_api_url: str  # the service's or registry's admin API URL; stored as the client's root URL
+    backend_url: str | None = None  # metadata only; stored as the client's admin URL
+    frontend_url: str | None = None  # metadata only; stored as the client's home URL
     kind: AppKind = "service"
 
 
 class ApplicationUpdateIn(BaseModel):
     description: str | None = None
     admin_api_url: str | None = None
+    backend_url: str | None = None
+    frontend_url: str | None = None
 
 
 class RoleIn(BaseModel):
@@ -96,6 +100,8 @@ class ApplicationOut(BaseModel):
     realm: str
     client_id: str
     admin_api_url: str | None
+    backend_url: str | None = None
+    frontend_url: str | None = None
     description: str | None
     enabled: bool
     kind: AppKind = "service"  # "service" or "registry", from applications.json or `registry_applications`
@@ -105,6 +111,7 @@ class ApplicationOut(BaseModel):
         return cls(
             kind=app_kind(realm, client["clientId"]),
             realm=realm, client_id=client["clientId"], admin_api_url=client.get("rootUrl") or None,
+            backend_url=client.get("adminUrl") or None, frontend_url=client.get("baseUrl") or None,
             description=client.get("description") or None, enabled=client.get("enabled", True),
         )
 
