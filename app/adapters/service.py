@@ -93,8 +93,15 @@ class ServiceAdapter:
             raise RbacError("SERVICE_ERROR", f"{method} {path} -> {r.status_code}: {r.text[:300]}", 502)
         return r.json() if r.content else {}
 
-    async def create_role(self, name: str) -> None:
-        await self.request("POST", "/roles", json={"role": name})
+    async def create_role(self, name: str) -> bool:
+        """True when the service created the role, False when it already had it (409 DUPLICATE_ENTRY)."""
+        try:
+            await self.request("POST", "/roles", json={"role": name})
+        except RbacError as e:
+            if e.code != "SERVICE_ERROR" or "-> 409" not in e.message or "already exists" not in e.message:
+                raise
+            return False
+        return True
 
     async def delete_role(self, name: str) -> None:
         """The service deletes the role with its permission rules and its Keycloak client role in one request."""
