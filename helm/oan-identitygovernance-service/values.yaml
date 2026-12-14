@@ -78,8 +78,8 @@ applications:
   staff/cropsown-registry-staff-portal: registry
   staff/da-registry-staff-portal: registry
   staff/grievance-service: service
-  staff/da-services-backend: service
   staff/a2c-service: service
+  staff/oan-client: service
 
 command: []
 args: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8000']
