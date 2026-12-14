@@ -78,7 +78,6 @@ applications:
   staff/cropsown-registry-staff-portal: registry
   staff/da-registry-staff-portal: registry
   staff/grievance-service: service
-  staff/da-services-backend: service
   staff/a2c-service: service
 
 command: []
