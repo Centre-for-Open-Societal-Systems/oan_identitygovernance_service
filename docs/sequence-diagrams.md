@@ -53,10 +53,10 @@ sequenceDiagram
     participant DB as RBAC database
     participant KC as Keycloak
 
-    Op->>RBAC: POST /applications/create {realm, client_id, admin_api_url}
+    Op->>RBAC: POST /applications/create {realm, client_id, admin_api_url, backend_url?, frontend_url?}
     RBAC->>RBAC: realm in managed_realms?
     alt client does not exist
-        RBAC->>KC: create client (service account on, rootUrl = admin_api_url, rbac.managed = true)
+        RBAC->>KC: create client (service account on, rootUrl = admin_api_url, adminUrl = backend_url, baseUrl = frontend_url, rbac.managed = true)
     else client exists
         RBAC->>KC: set rootUrl = admin_api_url and rbac.managed = true on it
     end
