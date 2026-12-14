@@ -10,6 +10,7 @@ from openg2p_fastapi_common.app import Initializer as BaseInitializer
 
 from .controllers.auth import AuthController
 from .controllers.catalogue import CatalogueController
+from .controllers.groups import GroupsController
 from .controllers.users import UsersController
 from .envelope import RbacExceptionHandler
 
@@ -24,4 +25,5 @@ class Initializer(BaseInitializer):
 
         AuthController().post_init()
         CatalogueController().post_init()
+        GroupsController().post_init()
         UsersController().post_init()
