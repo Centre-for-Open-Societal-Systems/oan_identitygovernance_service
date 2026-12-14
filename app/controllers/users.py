@@ -7,7 +7,7 @@ from app import schemas
 from app.auth import READ_USERS, WRITE_USERS, Principal, require
 from app.envelope import RbacError, ok
 from app.keycloak import keycloak
-from app.schemas import UserOut
+from app.schemas import GroupOut, UserOut
 from app.services import users as users_svc
 from app.services.common import check_realm, managed_clients
 
@@ -25,6 +25,7 @@ class UsersController(BaseController):
         self.router.add_api_route("/bulk-create", self.bulk_create, methods=["POST"])
         self.router.add_api_route("/list", self.list_users, methods=["GET"])
         self.router.add_api_route("/{user_id}/roles", self.user_roles, methods=["GET"])
+        self.router.add_api_route("/{user_id}/groups", self.user_groups, methods=["GET"])
         self.router.add_api_route("/{user_id}/disable", self.disable, methods=["POST"])
         self.router.add_api_route("/{user_id}/enable", self.enable, methods=["POST"])
         self.router.add_api_route("/{user_id}/update", self.update_user, methods=["POST"])
@@ -76,6 +77,11 @@ class UsersController(BaseController):
 
     async def delete_user(self, user_id: str, realm: str, p: Principal = Depends(require(*WRITE_USERS))):
         return ok(await users_svc.delete_user(p.username, realm, user_id))
+
+    async def user_groups(self, user_id: str, realm: str, _: Principal = Depends(require(*READ_USERS))):
+        """The groups the user is a member of, read live from Keycloak. Add or remove one with /groups/{id}/members/add or /remove."""
+        reps = (await keycloak.request("GET", f"/{check_realm(realm)}/users/{user_id}/groups")).json()
+        return ok([GroupOut.of(g) for g in reps])
 
     async def grant(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(*WRITE_USERS))):
         return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), True))

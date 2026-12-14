@@ -167,3 +167,32 @@ class UserOut(BaseModel):
 
 class UserCreatedOut(UserOut):
     temporary_password: str | None = None  # only when one was generated; shown once
+
+
+class GroupIn(BaseModel):
+    realm: str
+    name: str = Field(min_length=1)
+    parent_id: str | None = None  # create it under this group instead of at the top
+
+
+class GroupUpdateIn(BaseModel):
+    name: str = Field(min_length=1)
+
+
+class GroupMemberIn(BaseModel):
+    user_id: str
+
+
+class GroupOut(BaseModel):
+    id: str
+    name: str
+    path: str | None = None
+    sub_groups: list["GroupOut"] = []
+
+    @classmethod
+    def of(cls, rep: dict):
+        """From a Keycloak group representation."""
+        return cls(
+            id=rep["id"], name=rep["name"], path=rep.get("path"),
+            sub_groups=[cls.of(g) for g in rep.get("subGroups") or []],
+        )
