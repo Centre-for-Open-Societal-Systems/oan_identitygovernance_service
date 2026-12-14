@@ -104,6 +104,11 @@ class ServiceAdapter:
                 await self.request("DELETE", "/permissions", params={"role": name, "doctype": r["doctype"], "permlevel": r.get("permlevel") or 0})
         await self.request("DELETE", f"/roles/{name}")
 
+    async def has_role(self, name: str) -> bool:
+        """Whether the service knows the role (`GET /roles` lists its roles, including those on its Keycloak client)."""
+        rows = (await self.request("GET", "/roles")).get("data") or []
+        return any(r.get("name") == name for r in rows)
+
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
         """Unconditional rules of the role, one pair per granted right and permission level; `doctype` filters in the service."""
         params = {"role": name, **({"doctype": doctype} if doctype else {})}

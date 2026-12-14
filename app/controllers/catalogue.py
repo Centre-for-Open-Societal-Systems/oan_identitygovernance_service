@@ -279,11 +279,18 @@ class CatalogueController(BaseController):
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
 
     async def delete_role(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
-        """The service/registry deletes the role and its Keycloak client role."""
+        """The service/registry deletes the role and its Keycloak client role. A role the service does not have is only
+        left on its Keycloak client, so that is deleted here."""
         client = await get_app(realm, client_id)
+        in_service = True
         async with self._adapter(realm, client, p.token) as svc:
-            await svc.delete_role(name)
-        if app_kind(realm, client_id) == "registry":
+            if isinstance(svc, ServiceAdapter):
+                in_service = await svc.has_role(name)
+            if in_service:
+                await svc.delete_role(name)
+        if app_kind(realm, client_id) == "registry" or not in_service:
+            if not in_service:
+                _logger.info("%s has no role %s; deleting it from its Keycloak client only", client_id, name)
             await keycloak.request("DELETE", f"/{realm}/clients/{client['id']}/roles/{name}", expect=(204, 404))
         audit(p.username, "role.delete", f"{realm}/{client_id}/{name}")
         return ok({"client_id": client_id, "name": name})
