@@ -264,8 +264,11 @@ class CatalogueController(BaseController):
         if not client.get("enabled", True):
             raise RbacError("APP_NOT_ACTIVE", "Application is disabled in Keycloak", 409)
         async with self._adapter(realm, client, p.token) as svc:
-            await svc.create_role(body.name)
-        if app_kind(realm, client_id) == "registry":
+            created = await svc.create_role(body.name)
+        # A role the service already had was never mirrored by this call, so write the missing Keycloak role here.
+        if app_kind(realm, client_id) == "registry" or not created:
+            if not created:
+                _logger.info("%s already has role %s; ensuring it exists in Keycloak", client_id, body.name)
             await keycloak.create_client_role(realm, client["id"], body.name)
         audit(p.username, "role.create", f"{realm}/{client_id}/{body.name}")
         rep = next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == body.name), None)
