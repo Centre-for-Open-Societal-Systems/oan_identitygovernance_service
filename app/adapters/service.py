@@ -93,16 +93,24 @@ class ServiceAdapter:
             raise RbacError("SERVICE_ERROR", f"{method} {path} -> {r.status_code}: {r.text[:300]}", 502)
         return r.json() if r.content else {}
 
-    async def create_role(self, name: str) -> None:
-        await self.request("POST", "/roles", json={"role": name})
+    async def create_role(self, name: str) -> bool:
+        """True when the service created the role, False when it already had it (409 DUPLICATE_ENTRY)."""
+        try:
+            await self.request("POST", "/roles", json={"role": name})
+        except RbacError as e:
+            if e.code != "SERVICE_ERROR" or "-> 409" not in e.message or "already exists" not in e.message:
+                raise
+            return False
+        return True
 
     async def delete_role(self, name: str) -> None:
-        """The service refuses to delete a role its permission rules still link to, so remove the rules first."""
-        rows = (await self.request("GET", "/permissions", params={"role": name})).get("data") or []
-        for r in rows:
-            if not r.get("if_owner"):
-                await self.request("DELETE", "/permissions", params={"role": name, "doctype": r["doctype"], "permlevel": r.get("permlevel") or 0})
+        """The service deletes the role with its permission rules and its Keycloak client role in one request."""
         await self.request("DELETE", f"/roles/{name}")
+
+    async def has_role(self, name: str) -> bool:
+        """Whether the service knows the role (`GET /roles` lists its roles, including those on its Keycloak client)."""
+        rows = (await self.request("GET", "/roles")).get("data") or []
+        return any(r.get("name") == name for r in rows)
 
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
         """Unconditional rules of the role, one pair per granted right and permission level; `doctype` filters in the service."""

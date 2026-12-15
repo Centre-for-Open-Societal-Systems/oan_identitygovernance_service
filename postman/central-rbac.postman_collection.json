@@ -263,6 +263,49 @@
               ]
             },
             {
+              "name": "6b. Send invite email (execute-actions-email)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kc_base_url}}/admin/realms/{{kc_realm}}/users/{{kc_user_id}}/execute-actions-email",
+                "description": "Sends an email to the user with required actions to set their password and verify their email.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{kc_token}}"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  \"UPDATE_PASSWORD\",\n  \"VERIFY_EMAIL\"\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status 204', () => pm.expect(pm.response.code).to.be.oneOf([204]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
               "name": "7. Map client role to user",
               "request": {
                 "method": "POST",

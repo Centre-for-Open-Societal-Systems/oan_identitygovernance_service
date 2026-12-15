@@ -19,6 +19,19 @@ _config = Settings.get_config(strict=False)
 _logger = logging.getLogger(__name__)
 
 
+def _metadata_urls(backend_url: str | None, frontend_url: str | None) -> dict:
+    """The client's admin URL (backend) and home URL (frontend), for the ones given; an empty string clears one."""
+    out = {}
+    for field, key, url in (("backend_url", "adminUrl", backend_url), ("frontend_url", "baseUrl", frontend_url)):
+        if url is None:
+            continue
+        url = url.strip().rstrip("/")
+        if url and not url.startswith(("https://", "http://")):
+            raise RbacError("BAD_URL", f"{field} must be an http(s) URL", 422)
+        out[key] = url
+    return out
+
+
 class CatalogueController(BaseController):
     """An application is a Keycloak client of one service: RBAC marks it as managed and keeps the service's admin
     API URL as its root URL. Its roles are the client's roles; their permissions live in the service. Nothing about
@@ -87,12 +100,13 @@ class CatalogueController(BaseController):
 
         is_registry = body.kind == "registry"
         admin_api_url = body.admin_api_url.rstrip("/") if is_registry else _service_admin_url(body.admin_api_url)
+        meta_urls = _metadata_urls(body.backend_url, body.frontend_url)
         if is_registry:
             async with RegistryAdapter({"clientId": body.client_id, "rootUrl": admin_api_url}, p.token) as reg:
                 await reg.ensure_application(description=body.description)
         if existing:
             client_uuid = existing["id"]
-            rep = {**existing, "rootUrl": admin_api_url}
+            rep = {**existing, "rootUrl": admin_api_url, **meta_urls}
             if body.description is not None:
                 rep["description"] = body.description
             await keycloak.request("PUT", f"/{body.realm}/clients/{client_uuid}", json=rep)
@@ -102,7 +116,7 @@ class CatalogueController(BaseController):
                 json={
                     "clientId": body.client_id, "description": body.description or "", "enabled": True,
                     "publicClient": True, "serviceAccountsEnabled": False, "standardFlowEnabled": False,
-                    "rootUrl": admin_api_url,
+                    "rootUrl": admin_api_url, **meta_urls,
                 },
             )
             client_uuid = r.headers["Location"].rsplit("/", 1)[1]
@@ -127,7 +141,7 @@ class CatalogueController(BaseController):
             raise
 
         save_app_kind(body.realm, body.client_id, body.kind)
-        audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": admin_api_url, "kind": body.kind})
+        audit(p.username, "application.create", f"{body.realm}/{body.client_id}", after={"admin_api_url": admin_api_url, **body.model_dump(include={"backend_url", "frontend_url"}, exclude_none=True), "kind": body.kind})
         client = await get_app(body.realm, body.client_id)
         return ok(ApplicationOut.of(body.realm, client))
 
@@ -225,6 +239,7 @@ class CatalogueController(BaseController):
         rep = {**client}
         if body.admin_api_url is not None:
             rep["rootUrl"] = body.admin_api_url.rstrip("/") if app_kind(realm, client_id) == "registry" else _service_admin_url(body.admin_api_url)
+        rep.update(_metadata_urls(body.backend_url, body.frontend_url))
         if body.description is not None:
             rep["description"] = body.description
         if app_kind(realm, client_id) == "registry" and body.description is not None:
@@ -264,8 +279,11 @@ class CatalogueController(BaseController):
         if not client.get("enabled", True):
             raise RbacError("APP_NOT_ACTIVE", "Application is disabled in Keycloak", 409)
         async with self._adapter(realm, client, p.token) as svc:
-            await svc.create_role(body.name)
-        if app_kind(realm, client_id) == "registry":
+            created = await svc.create_role(body.name)
+        # A role the service already had was never mirrored by this call, so write the missing Keycloak role here.
+        if app_kind(realm, client_id) == "registry" or not created:
+            if not created:
+                _logger.info("%s already has role %s; ensuring it exists in Keycloak", client_id, body.name)
             await keycloak.create_client_role(realm, client["id"], body.name)
         audit(p.username, "role.create", f"{realm}/{client_id}/{body.name}")
         rep = next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == body.name), None)
@@ -279,11 +297,18 @@ class CatalogueController(BaseController):
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
 
     async def delete_role(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
-        """The service/registry deletes the role and its Keycloak client role."""
+        """The service/registry deletes the role and its Keycloak client role. A role the service does not have is only
+        left on its Keycloak client, so that is deleted here."""
         client = await get_app(realm, client_id)
+        in_service = True
         async with self._adapter(realm, client, p.token) as svc:
-            await svc.delete_role(name)
-        if app_kind(realm, client_id) == "registry":
+            if isinstance(svc, ServiceAdapter):
+                in_service = await svc.has_role(name)
+            if in_service:
+                await svc.delete_role(name)
+        if app_kind(realm, client_id) == "registry" or not in_service:
+            if not in_service:
+                _logger.info("%s has no role %s; deleting it from its Keycloak client only", client_id, name)
             await keycloak.request("DELETE", f"/{realm}/clients/{client['id']}/roles/{name}", expect=(204, 404))
         audit(p.username, "role.delete", f"{realm}/{client_id}/{name}")
         return ok({"client_id": client_id, "name": name})
