@@ -22,6 +22,10 @@ def _split_mnemonic(mnemonic: str) -> tuple[str, str]:
     return mnemonic, "access"
 
 
+_PAGE_SIZE = 200
+_MAX_PAGES = 100
+
+
 class RegistryAdapter:
     """Adapter over `staff-iam` (`/applications/*` OpenG2P envelope endpoints) for `"registry"` applications."""
 
@@ -49,7 +53,8 @@ class RegistryAdapter:
     async def __aexit__(self, *exc) -> None:
         await self._http.aclose()
 
-    async def _post(self, path: str, payload: dict) -> list | dict | None:
+    async def _call(self, path: str, payload: dict, page: int | None = None) -> dict:
+        """POST an OpenG2P envelope and return the whole response, since IAM reports a refusal inside a 200."""
         body = {
             "request_header": {
                 "sender_app_mnemonic": "central-rbac",
@@ -59,14 +64,35 @@ class RegistryAdapter:
             },
             "request_body": {"request_payload": payload},
         }
+        if page is not None:
+            body["request_body"]["pagination_request"] = {"current_page": page, "page_size": _PAGE_SIZE}
         try:
             r = await self._http.post(path, json=body)
         except httpx.HTTPError as e:
             raise RbacError("SERVICE_UNREACHABLE", str(e), 502)
         if r.status_code >= 400:
             raise RbacError("SERVICE_ERROR", f"POST {path} -> {r.status_code}: {r.text[:300]}", 502)
-        data = r.json() if r.content else {}
-        return (data.get("response_body") or {}).get("response_payload")
+        return r.json() if r.content else {}
+
+    async def _post(self, path: str, payload: dict) -> list | dict | None:
+        return ((await self._call(path, payload)).get("response_body") or {}).get("response_payload")
+
+    async def _post_all(self, path: str, payload: dict) -> list[dict]:
+        """Read every page of a list endpoint; IAM returns only its default page size when none is asked for."""
+        rows: list[dict] = []
+        seen: set[str] = set()
+        for page in range(1, _MAX_PAGES + 1):
+            body = (await self._call(path, payload, page)).get("response_body") or {}
+            batch = self._rows(body.get("response_payload"))
+            fresh = [r for r in batch if str(r.get("id")) not in seen]
+            if not fresh:
+                break
+            seen.update(str(r.get("id")) for r in fresh)
+            rows.extend(fresh)
+            pages = (body.get("pagination_response") or {}).get("number_of_pages")
+            if pages is not None and page >= pages:
+                break
+        return rows
 
     @staticmethod
     def _rows(payload: list | dict | None) -> list[dict]:
@@ -143,7 +169,7 @@ class RegistryAdapter:
         raise RbacError("APP_NOT_FOUND", f"Registry application '{self._client_id}' not found in IAM", 404)
 
     async def _role_id(self, app_id: str, name: str) -> str | None:
-        roles = self._rows(await self._post("/applications/get_roles", {"application_id": app_id}))
+        roles = await self._post_all("/applications/get_roles", {"application_id": app_id})
         for role in roles:
             if role.get("role_mnemonic") == name and role.get("id") is not None:
                 return str(role["id"])
@@ -162,8 +188,8 @@ class RegistryAdapter:
         role_id = await self._role_id(app_id, name)
         if role_id is None:
             return
-        mappings = self._rows(
-            await self._post("/applications/get_role_permissions", {"application_id": app_id, "role_id": role_id})
+        mappings = await self._post_all(
+            "/applications/get_role_permissions", {"application_id": app_id, "role_id": role_id}
         )
         for m in mappings:
             if m.get("id") is not None:
@@ -171,7 +197,7 @@ class RegistryAdapter:
         await self._post("/applications/delete_role", {"application_id": app_id, "id": role_id})
 
     async def _permissions_by_id(self, app_id: str) -> dict[str, dict]:
-        perms = self._rows(await self._post("/applications/get_permissions", {"application_id": app_id}))
+        perms = await self._post_all("/applications/get_permissions", {"application_id": app_id})
         return {str(p["id"]): p for p in perms if p.get("id") is not None}
 
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
@@ -180,8 +206,8 @@ class RegistryAdapter:
         if role_id is None:
             return []
         by_id = await self._permissions_by_id(app_id)
-        mappings = self._rows(
-            await self._post("/applications/get_role_permissions", {"application_id": app_id, "role_id": role_id})
+        mappings = await self._post_all(
+            "/applications/get_role_permissions", {"application_id": app_id, "role_id": role_id}
         )
         result: list[dict] = []
         for m in mappings:
@@ -230,8 +256,8 @@ class RegistryAdapter:
             names = ", ".join(sorted(unresolved))
             raise RbacError("SERVICE_ERROR", f"Failed to resolve registry permissions in IAM: {names}", 502)
 
-        mappings = self._rows(
-            await self._post("/applications/get_role_permissions", {"application_id": app_id, "role_id": role_id})
+        mappings = await self._post_all(
+            "/applications/get_role_permissions", {"application_id": app_id, "role_id": role_id}
         )
         current_by_mnemonic: dict[str, str] = {}
         for m in mappings:
