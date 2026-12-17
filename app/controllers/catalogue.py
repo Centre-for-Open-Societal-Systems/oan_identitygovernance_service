@@ -54,6 +54,7 @@ class CatalogueController(BaseController):
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/list", self.list_roles, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/create", self.create_role, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/delete", self.delete_role, methods=["POST"])
+        self.router.add_api_route("/applications/{realm}/{client_id}/permissions/catalogue", self.permission_catalogue, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions", self.get_role_permissions, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions", self.set_role_permissions, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions/delete", self.delete_role_permissions, methods=["POST"])
@@ -279,12 +280,15 @@ class CatalogueController(BaseController):
         if not client.get("enabled", True):
             raise RbacError("APP_NOT_ACTIVE", "Application is disabled in Keycloak", 409)
         async with self._adapter(realm, client, p.token) as svc:
-            created = await svc.create_role(body.name)
+            if isinstance(svc, RegistryAdapter):
+                created = await svc.create_role(body.name, description=body.description)
+            else:
+                created = await svc.create_role(body.name)
         # A role the service already had was never mirrored by this call, so write the missing Keycloak role here.
         if app_kind(realm, client_id) == "registry" or not created:
             if not created:
                 _logger.info("%s already has role %s; ensuring it exists in Keycloak", client_id, body.name)
-            await keycloak.create_client_role(realm, client["id"], body.name)
+            await keycloak.create_client_role(realm, client["id"], body.name, description=body.description)
         audit(p.username, "role.create", f"{realm}/{client_id}/{body.name}")
         rep = next((r for r in await keycloak.list_client_roles(realm, client["id"]) if r["name"] == body.name), None)
         if not rep:
@@ -294,6 +298,9 @@ class CatalogueController(BaseController):
                 "your token: check the service mirrors roles with the caller's token and that you hold manage-clients in the realm",
                 502,
             )
+        if body.description is not None and rep.get("description") != body.description:
+            await keycloak.request("PUT", f"/{realm}/clients/{client['id']}/roles/{body.name}", json={**rep, "description": body.description})
+            rep = {**rep, "description": body.description}
         return ok(RoleOut(client_id=client_id, name=rep["name"], description=rep.get("description")))
 
     async def delete_role(self, realm: str, client_id: str, name: str, p: Principal = Depends(require(*WRITE_CLIENTS))):
@@ -312,6 +319,14 @@ class CatalogueController(BaseController):
             await keycloak.request("DELETE", f"/{realm}/clients/{client['id']}/roles/{name}", expect=(204, 404))
         audit(p.username, "role.delete", f"{realm}/{client_id}/{name}")
         return ok({"client_id": client_id, "name": name})
+
+    async def permission_catalogue(self, realm: str, client_id: str, p: Principal = Depends(require(*READ_CLIENTS))):
+        """The permissions a registry defines in IAM, the only ones a role can be given. A service has no such list: it
+        reports the rights (`actions`) it stores for a role on any resource."""
+        client = await get_app(realm, client_id)
+        async with self._adapter(realm, client, p.token) as svc:
+            permissions = await svc.list_catalogue()
+        return ok({"source": "fixed" if permissions is None else "iam", "permissions": permissions or [], "actions": list(svc.rights or [])})
 
     async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(*READ_CLIENTS))):
         """Read live from the managed service or registry; `resource` limits it to one doctype/resource."""
