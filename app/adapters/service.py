@@ -58,6 +58,8 @@ async def discover_application(admin_api_url: str, realm: str) -> str:
 
 
 class ServiceAdapter:
+    # The rights the service stores for a role on a resource; the console offers exactly these.
+    rights: tuple[str, ...] | None = _RIGHTS
     """The admin API of `oan_auth_service` (/v1/admin on any oan_* site). Roles are Frappe roles named with the
     service prefix; a permission is a (doctype, right) pair, e.g. ("Farmer", "read"). Responses carry the payload in `data`.
 

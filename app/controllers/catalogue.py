@@ -315,11 +315,12 @@ class CatalogueController(BaseController):
         return ok({"client_id": client_id, "name": name})
 
     async def permission_catalogue(self, realm: str, client_id: str, p: Principal = Depends(require(*READ_CLIENTS))):
-        """The permissions a registry defines in IAM, the only ones a role can be given; a service has no such list."""
+        """The permissions a registry defines in IAM, the only ones a role can be given. A service has no such list: it
+        reports the rights (`actions`) it stores for a role on any resource."""
         client = await get_app(realm, client_id)
         async with self._adapter(realm, client, p.token) as svc:
             permissions = await svc.list_catalogue()
-        return ok({"source": "fixed" if permissions is None else "iam", "permissions": permissions or []})
+        return ok({"source": "fixed" if permissions is None else "iam", "permissions": permissions or [], "actions": list(svc.rights or [])})
 
     async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(*READ_CLIENTS))):
         """Read live from the managed service or registry; `resource` limits it to one doctype/resource."""

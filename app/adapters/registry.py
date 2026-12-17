@@ -29,6 +29,8 @@ _MAX_PAGES = 100
 class RegistryAdapter:
     """Adapter over `staff-iam` (`/applications/*` OpenG2P envelope endpoints) for `"registry"` applications."""
 
+    rights: tuple[str, ...] | None = None  # a registry's actions are the ones IAM defines per resource
+
     def __init__(self, client: dict, token: str) -> None:
         if not client.get("rootUrl"):
             raise RbacError("NO_ADMIN_API", f"Application {client['clientId']} has no admin API URL (root URL)", 409)
