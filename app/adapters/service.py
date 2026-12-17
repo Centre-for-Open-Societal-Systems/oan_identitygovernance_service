@@ -58,6 +58,8 @@ async def discover_application(admin_api_url: str, realm: str) -> str:
 
 
 class ServiceAdapter:
+    # The rights the service stores for a role on a resource; the console offers exactly these.
+    rights: tuple[str, ...] | None = _RIGHTS
     """The admin API of `oan_auth_service` (/v1/admin on any oan_* site). Roles are Frappe roles named with the
     service prefix; a permission is a (doctype, right) pair, e.g. ("Farmer", "read"). Responses carry the payload in `data`.
 
@@ -111,6 +113,10 @@ class ServiceAdapter:
         """Whether the service knows the role (`GET /roles` lists its roles, including those on its Keycloak client)."""
         rows = (await self.request("GET", "/roles")).get("data") or []
         return any(r.get("name") == name for r in rows)
+
+    async def list_catalogue(self) -> None:
+        """A service grants fixed rights on any doctype, so there is no list of permissions to offer."""
+        return None
 
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
         """Unconditional rules of the role, one pair per granted right and permission level; `doctype` filters in the service."""
