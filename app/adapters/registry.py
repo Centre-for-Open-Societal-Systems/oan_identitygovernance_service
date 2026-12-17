@@ -200,6 +200,12 @@ class RegistryAdapter:
         perms = await self._post_all("/applications/get_permissions", {"application_id": app_id})
         return {str(p["id"]): p for p in perms if p.get("id") is not None}
 
+    async def list_catalogue(self) -> list[dict]:
+        """Every permission IAM defines for the application, as the {resource, action} pairs a role can be given."""
+        by_id = await self._permissions_by_id(await self._app_id())
+        pairs = {_split_mnemonic(p["permission_mnemonic"]) for p in by_id.values() if p.get("permission_mnemonic")}
+        return [{"resource": r, "action": a} for r, a in sorted(pairs)]
+
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
         app_id = await self._app_id()
         role_id = await self._role_id(app_id, name)
@@ -236,25 +242,14 @@ class RegistryAdapter:
         id_by_mnemonic = {p["permission_mnemonic"]: pid for pid, p in by_id.items() if p.get("permission_mnemonic")}
 
         wanted_mnemonics = {_mnemonic(p["resource"], p["action"]) for p in pairs}
-        for mnemonic in sorted(wanted_mnemonics):
-            if mnemonic not in id_by_mnemonic:
-                created = await self._post(
-                    "/applications/create_permission",
-                    {"application_id": app_id, "permission_mnemonic": mnemonic, "permission_description": mnemonic},
-                )
-                for permission in self._rows(created):
-                    if permission.get("permission_mnemonic") == mnemonic and permission.get("id") is not None:
-                        id_by_mnemonic[mnemonic] = str(permission["id"])
-                        break
-        if wanted_mnemonics - set(id_by_mnemonic):
-            by_id = await self._permissions_by_id(app_id)
-            id_by_mnemonic.update(
-                {p["permission_mnemonic"]: pid for pid, p in by_id.items() if p.get("permission_mnemonic")}
+        unknown = wanted_mnemonics - set(id_by_mnemonic)
+        if unknown:
+            names = ", ".join(sorted(unknown))
+            raise RbacError(
+                "UNKNOWN_PERMISSION",
+                f"These permissions do not exist in IAM for {self._client_id}: {names}. Permissions are defined by the registry, not created here.",
+                422,
             )
-        unresolved = wanted_mnemonics - set(id_by_mnemonic)
-        if unresolved:
-            names = ", ".join(sorted(unresolved))
-            raise RbacError("SERVICE_ERROR", f"Failed to resolve registry permissions in IAM: {names}", 502)
 
         mappings = await self._post_all(
             "/applications/get_role_permissions", {"application_id": app_id, "role_id": role_id}

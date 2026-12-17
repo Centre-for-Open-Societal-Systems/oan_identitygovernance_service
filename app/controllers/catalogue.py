@@ -54,6 +54,7 @@ class CatalogueController(BaseController):
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/list", self.list_roles, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/create", self.create_role, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/delete", self.delete_role, methods=["POST"])
+        self.router.add_api_route("/applications/{realm}/{client_id}/permissions/catalogue", self.permission_catalogue, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions", self.get_role_permissions, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions", self.set_role_permissions, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/permissions/delete", self.delete_role_permissions, methods=["POST"])
@@ -312,6 +313,13 @@ class CatalogueController(BaseController):
             await keycloak.request("DELETE", f"/{realm}/clients/{client['id']}/roles/{name}", expect=(204, 404))
         audit(p.username, "role.delete", f"{realm}/{client_id}/{name}")
         return ok({"client_id": client_id, "name": name})
+
+    async def permission_catalogue(self, realm: str, client_id: str, p: Principal = Depends(require(*READ_CLIENTS))):
+        """The permissions a registry defines in IAM, the only ones a role can be given; a service has no such list."""
+        client = await get_app(realm, client_id)
+        async with self._adapter(realm, client, p.token) as svc:
+            permissions = await svc.list_catalogue()
+        return ok({"source": "fixed" if permissions is None else "iam", "permissions": permissions or []})
 
     async def get_role_permissions(self, realm: str, client_id: str, name: str, resource: str | None = None, p: Principal = Depends(require(*READ_CLIENTS))):
         """Read live from the managed service or registry; `resource` limits it to one doctype/resource."""
