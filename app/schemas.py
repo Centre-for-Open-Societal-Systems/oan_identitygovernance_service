@@ -94,6 +94,17 @@ class RoleAssignIn(RoleRef):
     pass
 
 
+class ClientRolesIn(BaseModel):
+    client_id: str
+    roles: list[str]
+
+
+class UserRolesSetIn(BaseModel):
+    """The roles the user should hold in each listed application; applications not listed are left as they are."""
+
+    clients: list[ClientRolesIn]
+
+
 class ApplicationOut(BaseModel):
     """The application's Keycloak client, read live."""
 

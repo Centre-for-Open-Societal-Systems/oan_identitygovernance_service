@@ -127,3 +127,48 @@ async def assign_role(actor: str, realm: str, user_id: str, ref: dict, grant: bo
         await keycloak.request("DELETE", f"/{realm}/users/{user_id}/role-mappings/clients/{client['id']}", json=reps)
     audit(actor, "user.role.grant" if grant else "user.role.revoke", f"{realm}/{user.get('username')}", after={"role": f"{client['clientId']}/{name}"})
     return UserOut.of(user)
+
+
+async def set_roles(actor: str, realm: str, user_id: str, clients: list[dict]) -> dict:
+    """Make the user's roles in each listed application exactly `roles`: grant what is missing, revoke the rest.
+    Every application and role is checked before anything is written, so a bad name changes nothing."""
+    user = await keycloak.get_user(realm, user_id)
+    plan: list[tuple[dict, list[dict], list[dict]]] = []
+    for entry in clients:
+        client = await get_app(realm, entry["client_id"])
+        want = list(dict.fromkeys(entry["roles"]))
+        wanted = await _kc_role_reps(realm, client, want)
+        held = (await keycloak.request("GET", f"/{realm}/users/{user_id}/role-mappings/clients/{client['id']}")).json()
+        held_names = {r["name"] for r in held}
+        plan.append((client, [r for r in wanted if r["name"] not in held_names], [r for r in held if r["name"] not in want]))
+    granted, revoked = [], []
+    for client, add, remove in plan:
+        if remove:
+            await keycloak.request("DELETE", f"/{realm}/users/{user_id}/role-mappings/clients/{client['id']}", json=remove)
+            revoked += [f"{client['clientId']}/{r['name']}" for r in remove]
+        if add:
+            await keycloak.add_client_roles(realm, user_id, client["id"], add)
+            granted += [f"{client['clientId']}/{r['name']}" for r in add]
+    audit(actor, "user.roles.set", f"{realm}/{user.get('username')}", after={"granted": granted, "revoked": revoked})
+    return {"id": user_id, "granted": granted, "revoked": revoked}
+
+
+async def users_holding(realm: str, client_id: str, role: str | None) -> list[dict]:
+    """Keycloak users with `role` on the application, or with any of its roles when no role is given. Direct mappings,
+    as the per-user role read shows them."""
+    client = await get_app(realm, client_id)
+    names = [role] if role else [r["name"] for r in await keycloak.list_client_roles(realm, client["id"])]
+    found: dict[str, dict] = {}
+    for name in names:
+        first = 0
+        while True:
+            page = (await keycloak.request(
+                "GET", f"/{realm}/clients/{client['id']}/roles/{name}/users", params={"first": first, "max": 200}, expect=(200, 404),
+            )).json()
+            if not isinstance(page, list):
+                break
+            found.update({u["id"]: u for u in page})
+            if len(page) < 200:
+                break
+            first += 200
+    return sorted(found.values(), key=lambda u: (u.get("username") or "").lower())
