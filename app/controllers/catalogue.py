@@ -51,6 +51,7 @@ class CatalogueController(BaseController):
         self.router.add_api_route("/applications/{realm}/{client_id}/enable", self.enable_application, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/update", self.update_application, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/delete", self.delete_application, methods=["POST"])
+        self.router.add_api_route("/applications/{realm}/{client_id}/permissions", self.list_application_permissions, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/list", self.list_roles, methods=["GET"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/create", self.create_role, methods=["POST"])
         self.router.add_api_route("/applications/{realm}/{client_id}/roles/{name}/delete", self.delete_role, methods=["POST"])
@@ -266,6 +267,12 @@ class CatalogueController(BaseController):
         if app_kind(realm, client["clientId"]) == "registry":
             return RegistryAdapter(client, token)
         return ServiceAdapter(client, token)
+
+    async def list_application_permissions(self, realm: str, client_id: str, p: Principal = Depends(require(*READ_CLIENTS))):
+        """All permissions defined by the application (or currently granted across roles for a service)."""
+        client = await get_app(realm, client_id)
+        async with self._adapter(realm, client, p.token) as svc:
+            return ok(await svc.list_permissions())
 
     async def list_roles(self, realm: str, client_id: str, _: Principal = Depends(require(*READ_CLIENTS))):
         """The client roles of the application in Keycloak, whoever created them."""

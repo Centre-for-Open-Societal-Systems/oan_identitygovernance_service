@@ -112,6 +112,24 @@ class ServiceAdapter:
         rows = (await self.request("GET", "/roles")).get("data") or []
         return any(r.get("name") == name for r in rows)
 
+    async def list_permissions(self) -> dict:
+        """Unique (resource, action, permlevel) pairs currently granted across roles, plus the supported service rights."""
+        rows = (await self.request("GET", "/permissions")).get("data") or []
+        seen: set[tuple[str, str, int]] = set()
+        result: list[dict] = []
+        for r in rows:
+            if not r.get("active", True) or r.get("if_owner"):
+                continue
+            level = r.get("permlevel") or 0
+            for right in _RIGHTS:
+                if r.get(right) and (r["doctype"], right, level) not in seen:
+                    seen.add((r["doctype"], right, level))
+                    result.append({"resource": r["doctype"], "action": right, "permlevel": level})
+        return {
+            "permissions": sorted(result, key=lambda x: (x["resource"], x["permlevel"], x["action"])),
+            "actions": list(_RIGHTS),
+        }
+
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
         """Unconditional rules of the role, one pair per granted right and permission level; `doctype` filters in the service."""
         params = {"role": name, **({"doctype": doctype} if doctype else {})}

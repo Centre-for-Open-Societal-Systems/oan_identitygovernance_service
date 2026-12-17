@@ -200,6 +200,22 @@ class RegistryAdapter:
         perms = await self._post_all("/applications/get_permissions", {"application_id": app_id})
         return {str(p["id"]): p for p in perms if p.get("id") is not None}
 
+    async def list_permissions(self) -> dict:
+        """All permissions defined in IAM for this registry application."""
+        app_id = await self._app_id()
+        perms = await self._post_all("/applications/get_permissions", {"application_id": app_id})
+        seen: set[tuple[str, str]] = set()
+        result: list[dict] = []
+        for p in perms:
+            mnemonic = p.get("permission_mnemonic")
+            if not mnemonic:
+                continue
+            resource, action = _split_mnemonic(mnemonic)
+            if (resource, action) not in seen:
+                seen.add((resource, action))
+                result.append({"resource": resource, "action": action, "permlevel": 0})
+        return {"permissions": sorted(result, key=lambda x: (x["resource"], x["action"]))}
+
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
         app_id = await self._app_id()
         role_id = await self._role_id(app_id, name)
