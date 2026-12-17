@@ -1,7 +1,5 @@
 # ruff: noqa: E402
 
-import asyncio
-
 from .config import Settings
 
 _config = Settings.get_config(
@@ -12,34 +10,20 @@ from openg2p_fastapi_common.app import Initializer as BaseInitializer
 
 from .controllers.auth import AuthController
 from .controllers.catalogue import CatalogueController
-from .controllers.sync import SyncController
+from .controllers.groups import GroupsController
 from .controllers.users import UsersController
 from .envelope import RbacExceptionHandler
-from .models import AllowedPermission, Application, AuditLog, Realm, Role, SyncRun
-
-# Parents before children (foreign keys).
-_TABLES = (Realm, Application, Role, AllowedPermission, AuditLog, SyncRun)
-
-
-async def _create_tables() -> None:
-    for model in _TABLES:
-        await model.create_migrate()
 
 
 class Initializer(BaseInitializer):
+    def init_db(self):
+        pass
+
     def initialize(self, **kwargs):
         super().initialize()
         RbacExceptionHandler()  # replaces the library's error body with our envelope
 
         AuthController().post_init()
         CatalogueController().post_init()
+        GroupsController().post_init()
         UsersController().post_init()
-        SyncController().post_init()
-
-    async def fastapi_app_startup(self, app):
-        # Dev convenience until Alembic migrations are added; `migrate` runs the same step on demand.
-        await _create_tables()
-
-    def migrate_database(self, args):
-        super().migrate_database(args)
-        asyncio.run(_create_tables())

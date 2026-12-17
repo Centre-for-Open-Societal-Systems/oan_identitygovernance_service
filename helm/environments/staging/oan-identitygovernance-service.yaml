@@ -1,0 +1,33 @@
+# Values for the oan-identitygovernance-service chart (helm/oan-identitygovernance-service).
+# Target: the QA RKE2 node (qa.oanstaging.com), the staging environment, installed by the Jenkins stage
+# "staging → QA cluster (helm)" (ci/deploy-helm.sh with DEPLOY_ENV=staging).
+#
+# Set at install, not here:
+# - image.tag: the promoted Jenkins tag `<version>-staging.<build>`
+# Create before install, in the release namespace:
+# - Secret central-rbac-keycloak-client (key client_secret): secret of the hand-registered
+#   `central-rbac` client in the staff realm (standard flow and service account on, redirect URI
+#   https://<host>/auth/callback)
+
+global:
+  hostname: identitygovernance-service.qa.oanstaging.com
+  keycloakBaseUrl: https://keycloak.qa.oanstaging.com
+
+image:
+  registry: 379220350808.dkr.ecr.ap-south-1.amazonaws.com
+  repository: eoan/oan-identitygovernance-service/identitygovernance-service
+  pullPolicy: IfNotPresent
+
+# No imagePullSecrets on QA: the node pulls from ECR with its IAM role.
+
+# The QA edge is APISIX, not Istio; route the host to this Service from the gateway chart.
+istio:
+  enabled: false
+
+# Username and password sign-in through the staff IAM (POST /auth/sso/login). Provider 1 is the Keycloak `staff`
+# realm login (client staff-portal); the identitygovernance-ui posts credentials here because it has no client secret.
+envVars:
+  RBAC_SSO_IAM_URL: '{{ tpl .Values.global.keycloakBaseUrl $ | replace "//keycloak." "//staff-iam." }}'
+  RBAC_SSO_PROVIDER_ID: '1'
+  RBAC_IAM_ISSUER: '{{ tpl .Values.global.keycloakBaseUrl $ }}/realms/{{ .Values.envVars.RBAC_AUTH_REALM }}'
+  RBAC_IAM_CLIENT_ID: staff-portal

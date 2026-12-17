@@ -13,12 +13,11 @@ class Settings(BaseSettings):
     )
 
     keycloak_url: str = "http://localhost:8080"
-    keycloak_admin_realm: str = "master"
     keycloak_client_id: str = "central-rbac"
     keycloak_client_secret: str = ""
-    # Direct login (backend-for-frontend): the confidential central-rbac client in master,
+    # Direct login (backend-for-frontend): the confidential central-rbac client in staff,
     # same client id/secret as the service account above.
-    auth_realm: str = "master"
+    auth_realm: str = "staff"
     auth_client_id: str = "central-rbac"
     public_url: str = "http://localhost:8000"  # externally visible base of this API (for the OIDC redirect_uri)
     post_login_url: str = "/"  # where the browser lands after login
@@ -31,4 +30,22 @@ class Settings(BaseSettings):
     )
     iam_client_id: str = ""  # token azp must equal this
     iam_cookie_name: str = "X-Access-Token"  # TODO: confirm against the IAM service
+    # Staff IAM sign-in with a username and password (POST /auth/sso/login): this service runs the Keycloak login through
+    # the staff IAM API, as the DA services backend does. Needs `iam_issuer` and `iam_client_id` (staff-portal) too.
+    sso_iam_url: str = ""  # base URL of the staff IAM API, as in the services' login option (`base_url`)
+    sso_provider_id: str = ""  # IAM login provider id passed to /auth/start_authentication_transaction
+    sso_return_url: str = ""  # IAM's post-login redirect target; never followed. Defaults to `public_url`
+    sso_cookie_prefix: str = ""  # prefix IAM puts on its X-Access-Token cookie, if any
     http_timeout: float = 15.0
+    # Realms whose clients and users RBAC manages; the service account needs realm-management roles in each.
+    managed_realms: list[str] = ["staff"]
+    # Applications that are registries (IAM staff portal contract), as "realm/client_id". Every other application is a service.
+    registry_applications: list[str] = []
+    # Path to the JSON config file storing "<realm>/<client_id>": "service" | "registry".
+    applications_config_path: str = "applications.json"
+    # OpenG2P Audit Manager: audit entries are also sent there when enabled and the URL is set.
+    audit_enabled: bool = True
+    audit_manager_url: str | None = None
+    audit_timeout_seconds: float = 2.0
+    audit_source: str = "/openg2p/central-rbac"
+    audit_module: str = "central-rbac"
