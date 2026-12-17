@@ -177,12 +177,12 @@ class RegistryAdapter:
                 return str(role["id"])
         return None
 
-    async def create_role(self, name: str) -> None:
+    async def create_role(self, name: str, description: str | None = None) -> None:
         app_id = await self._app_id()
         if await self._role_id(app_id, name) is None:
             await self._post(
                 "/applications/create_role",
-                {"application_id": app_id, "role_mnemonic": name, "role_description": name},
+                {"application_id": app_id, "role_mnemonic": name, "role_description": description or name},
             )
 
     async def delete_role(self, name: str) -> None:

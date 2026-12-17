@@ -33,6 +33,7 @@ class ApplicationUpdateIn(BaseModel):
 
 class RoleIn(BaseModel):
     name: str
+    description: str | None = None
 
 
 class RoleRef(BaseModel):
@@ -92,6 +93,17 @@ class UserUpdateIn(BaseModel):
 
 class RoleAssignIn(RoleRef):
     pass
+
+
+class ClientRolesIn(BaseModel):
+    client_id: str
+    roles: list[str]
+
+
+class UserRolesSetIn(BaseModel):
+    """The roles the user should hold in each listed application; applications not listed are left as they are."""
+
+    clients: list[ClientRolesIn]
 
 
 class ApplicationOut(BaseModel):

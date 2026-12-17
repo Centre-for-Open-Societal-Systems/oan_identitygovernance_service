@@ -33,6 +33,7 @@ class UsersController(BaseController):
         self.router.add_api_route("/{user_id}/reset-password", self.reset_password, methods=["POST"])
         self.router.add_api_route("/{user_id}/roles/grant", self.grant, methods=["POST"])
         self.router.add_api_route("/{user_id}/roles/revoke", self.revoke, methods=["POST"])
+        self.router.add_api_route("/{user_id}/roles/set", self.set_roles, methods=["POST"])
 
     async def create_user(self, body: schemas.UserIn, p: Principal = Depends(require(*WRITE_USERS))):
         return ok(await users_svc.create_user(p.username, body.model_dump()))
@@ -52,10 +53,24 @@ class UsersController(BaseController):
         """A new temporary password, to be changed at the next login. Empty `password`: one is generated and returned once."""
         return ok(await users_svc.reset_password(p.username, realm, user_id, body.password))
 
-    async def list_users(self, realm: str, search: str | None = None, first: int = 0, max: int = 50, _: Principal = Depends(require(*READ_USERS))):
-        params = {"first": first, "max": min(max, 200), **({"search": search} if search else {})}
-        reps = (await keycloak.request("GET", f"/{check_realm(realm)}/users", params=params)).json()
-        return ok([UserOut.of(u) for u in reps])
+    async def list_users(
+        self, realm: str, search: str | None = None, first: int = 0, max: int = 50,
+        client: str | None = None, role: str | None = None, _: Principal = Depends(require(*READ_USERS)),
+    ):
+        """One page of users. `client` (and `role`) keep only the users who hold a role on that application."""
+        check_realm(realm)
+        if role and not client:
+            raise RbacError("CLIENT_REQUIRED", "role needs client: a role belongs to an application", 400)
+        if not client:
+            params = {"first": first, "max": min(max, 200), **({"search": search} if search else {})}
+            reps = (await keycloak.request("GET", f"/{realm}/users", params=params)).json()
+            return ok([UserOut.of(u) for u in reps])
+        needle = (search or "").strip().lower()
+        holders = [
+            u for u in await users_svc.users_holding(realm, client, role)
+            if not needle or any(needle in str(u.get(k) or "").lower() for k in ("username", "email", "firstName", "lastName"))
+        ]
+        return ok([UserOut.of(u) for u in holders[first:first + min(max, 200)]])
 
     async def user_roles(self, user_id: str, realm: str, _: Principal = Depends(require(*READ_USERS))):
         """Client roles the user holds in each managed application, read live from Keycloak."""
@@ -85,6 +100,10 @@ class UsersController(BaseController):
 
     async def grant(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(*WRITE_USERS))):
         return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), True))
+
+    async def set_roles(self, user_id: str, realm: str, body: schemas.UserRolesSetIn, p: Principal = Depends(require(*WRITE_USERS))):
+        """The user's roles in each listed application become exactly the given ones, validated before any change."""
+        return ok(await users_svc.set_roles(p.username, check_realm(realm), user_id, body.model_dump()["clients"]))
 
     async def revoke(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(*WRITE_USERS))):
         return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), False))
