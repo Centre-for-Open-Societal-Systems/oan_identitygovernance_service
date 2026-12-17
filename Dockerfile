@@ -8,10 +8,9 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY app ./app
-COPY applications.json ./
-RUN pip install . \
-    && useradd --uid 1001 --no-create-home --shell /usr/sbin/nologin rbac \
-    && chown 1001 applications.json
+RUN pip install .
+
+RUN useradd --uid 1001 --no-create-home --shell /usr/sbin/nologin rbac
 USER 1001
 
 EXPOSE 8000

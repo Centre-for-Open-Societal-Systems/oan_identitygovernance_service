@@ -5,8 +5,7 @@
 # - image.tag: the immutable build tag
 # Create before install, in the release namespace:
 # - Secret central-rbac-keycloak-client (key client_secret): secret of the hand-registered
-#   `central-rbac` client in the staff realm (standard flow and service account on, redirect URI
-#   https://<host>/auth/callback)
+#   `central-rbac` client in the master realm (standard flow on, redirect URI https://<host>/auth/callback)
 
 global:
   hostname: identitygovernance-service.development.oanstaging.com
@@ -22,11 +21,3 @@ image:
 # The oan_dev edge is APISIX, not Istio; route the host to this Service from the gateway chart.
 istio:
   enabled: false
-
-# Username and password sign-in through the staff IAM (POST /auth/sso/login). Provider 1 is the Keycloak `staff`
-# realm login (client staff-portal); the identitygovernance-ui posts credentials here because it has no client secret.
-envVars:
-  RBAC_SSO_IAM_URL: https://staff-iam.development.oanstaging.com
-  RBAC_SSO_PROVIDER_ID: '1'
-  RBAC_IAM_ISSUER: https://keycloak.development.oanstaging.com/realms/staff
-  RBAC_IAM_CLIENT_ID: staff-portal

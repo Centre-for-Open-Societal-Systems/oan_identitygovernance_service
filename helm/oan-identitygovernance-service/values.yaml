@@ -1,8 +1,29 @@
 global:
   hostname: 'rbac.trial.openg2p.org'
 
+  # Database (provisioned by the postgres-init subchart)
+  postgresqlHost: commons-postgresql
+  rbacDB: '{{ printf "%s" .Release.Name | replace "-" "_" }}'
+  rbacDBPort: 5432
+  rbacDBUser: '{{ printf "%s_user" .Release.Name | replace "-" "_" }}'
+  rbacDBSecret: '{{ .Release.Name }}'
+  rbacDBUserPasswordKey: '{{ .Release.Name }}-db-user'
+
   # Keycloak (shared commons-keycloak deployment)
   keycloakBaseUrl: 'https://keycloak.{{ .Release.Namespace }}.openg2p.org'
+
+postgres-init:
+  enabled: true
+  postgresql:
+    host: '{{ .Values.global.postgresqlHost }}'
+    port: 5432
+    existingSecret: commons-postgresql
+    existingSecretPostgresPasswordKey: postgres-password
+  databases:
+    - name: '{{ tpl .Values.global.rbacDB $ }}'
+      user: '{{ tpl .Values.global.rbacDBUser $ }}'
+      secret: '{{ tpl .Values.global.rbacDBSecret $ }}'
+      secretUserPasswordKey: '{{ tpl .Values.global.rbacDBUserPasswordKey $ }}'
 
 image:
   registry: docker.io
@@ -11,20 +32,7 @@ image:
   pullPolicy: Always
   pullSecrets: []
 
-replicaCount: 1  # ignored while autoscaling is enabled
-revisionHistoryLimit: 3
-terminationGracePeriodSeconds: 30
-strategy: {}
-
-# HorizontalPodAutoscaler. The service keeps no state in the pod, so it scales out freely. CPU utilisation is
-# measured against resources.requests.cpu, which must be set.
-autoscaling:
-  enabled: false
-  minReplicas: 1
-  maxReplicas: 3
-  targetCPU: 80
-  targetMemory: null
-  behavior: {}
+replicaCount: 1
 containerPort: 8000
 
 # The Keycloak client `central-rbac` is registered by hand in the master realm
@@ -38,20 +46,9 @@ keycloakClient:
 # Rendered as container env vars; string values are passed through `tpl`.
 envVars:
   RBAC_KEYCLOAK_URL: '{{ tpl .Values.global.keycloakBaseUrl $ }}'
+  RBAC_KEYCLOAK_ADMIN_REALM: staff
   RBAC_KEYCLOAK_CLIENT_ID: '{{ .Values.keycloakClient.clientId }}'
   RBAC_AUTH_REALM: staff
-  # Realms whose clients and users RBAC manages (JSON list).
-  RBAC_MANAGED_REALMS: '["staff"]'
-  # Applications that are registries, as "realm/client_id" (JSON list). All others are services.
-  RBAC_REGISTRY_APPLICATIONS: '[]'
-  RBAC_APPLICATIONS_CONFIG_PATH: /data/applications.json
-  # Username and password sign-in through the staff IAM (POST /auth/sso/login); off while these are empty. Also needs
-  # RBAC_IAM_ISSUER (staff realm issuer) and RBAC_IAM_CLIENT_ID (staff-portal).
-  RBAC_SSO_IAM_URL: ''
-  RBAC_SSO_PROVIDER_ID: ''
-  # OpenG2P Audit Manager: emission needs both set; on by default. Audit Manager is installed once per environment by commons-services.
-  RBAC_AUDIT_ENABLED: 'true'
-  RBAC_AUDIT_MANAGER_URL: 'http://commons-services-auditmanager:80'
   RBAC_AUTH_CLIENT_ID: '{{ .Values.keycloakClient.clientId }}'
   RBAC_PUBLIC_URL: 'https://{{ .Values.global.hostname }}'
   RBAC_POST_LOGIN_URL: 'https://{{ .Values.global.hostname }}/'
@@ -61,25 +58,9 @@ envVars:
   RBAC_IAM_ISSUER: ''
   RBAC_IAM_CLIENT_ID: ''
   RBAC_IAM_COOKIE_NAME: X-Access-Token
-  # Logging: JSON lines on stdout for the `app` logger (every module of this service). Upper case: DEBUG, INFO,
-  # WARNING, ERROR. INFO shows every handled 4xx/5xx and the swallowed failures (credentials push, rollback).
-  RBAC_LOGGING_LEVEL: INFO
-  # Also write the log to a file. The root filesystem is read-only, so use /tmp or /data; leave unset to log to stdout only
-  # (an empty value would be read as the path "."). Not needed when the cluster collects stdout.
-  # RBAC_LOGGING_FILE_NAME: /tmp/central-rbac.log
 
 # Extra env vars as raw valueFrom blocks, e.g. envVarsFrom.FOO: {secretKeyRef: {...}}
 envVarsFrom: {}
-
-# Seeded "<realm>/<client_id>": "service" | "registry" map written to /data/applications.json on startup if absent.
-applications:
-  staff/farmer-registry-staff-portal: registry
-  staff/livestock-registry-staff-portal: registry
-  staff/cropsown-registry-staff-portal: registry
-  staff/da-registry-staff-portal: registry
-  staff/grievance-service: service
-  staff/a2c-service: service
-  staff/oan-client: service
 
 command: []
 args: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8000']
@@ -91,7 +72,6 @@ service:
 serviceAccount:
   create: true
   name: ''
-  automountServiceAccountToken: false
 
 commonLabels: {}
 commonAnnotations: {}
@@ -109,22 +89,10 @@ podSecurityContext:
   enabled: true
   runAsNonRoot: true
   fsGroup: 1001
-  seccompProfile:
-    type: RuntimeDefault
 containerSecurityContext:
   enabled: true
   allowPrivilegeEscalation: false
   runAsUser: 1001
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop:
-      - ALL
-
-# PodDisruptionBudget (disabled by default; enable when running 2+ replicas)
-pdb:
-  enabled: false
-  minAvailable: 1
-  maxUnavailable: ''
 
 startupProbe:
   enabled: true
@@ -143,14 +111,6 @@ readinessProbe:
 nodeSelector: {}
 tolerations: []
 affinity: {}
-topologySpreadConstraints: []
-
-# NetworkPolicy (disabled by default; enable and add egress rules for Postgres, Keycloak, Audit Manager, and managed services)
-networkPolicy:
-  enabled: false
-  allowExternalIngress: true
-  extraIngress: []
-  extraEgress: []
 
 istio:
   enabled: true
