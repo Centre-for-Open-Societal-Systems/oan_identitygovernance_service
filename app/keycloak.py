@@ -47,8 +47,11 @@ class Keycloak:
     async def list_client_roles(self, realm: str, client_uuid: str) -> list[dict]:
         return (await self.request("GET", f"/{realm}/clients/{client_uuid}/roles", params={"max": 1000})).json()
 
-    async def create_client_role(self, realm: str, client_uuid: str, name: str) -> None:
-        await self.request("POST", f"/{realm}/clients/{client_uuid}/roles", expect=(201, 409), json={"name": name})
+    async def create_client_role(self, realm: str, client_uuid: str, name: str, description: str | None = None) -> None:
+        payload: dict[str, Any] = {"name": name}
+        if description is not None:
+            payload["description"] = description
+        await self.request("POST", f"/{realm}/clients/{client_uuid}/roles", expect=(201, 409), json=payload)
 
     async def client_role(self, realm: str, client_uuid: str, name: str) -> dict:
         """The client role `name`, created first if it does not exist."""
