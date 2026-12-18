@@ -43,8 +43,7 @@ class Settings(BaseSettings):
     registry_applications: list[str] = []
     # Path to the JSON config file storing "<realm>/<client_id>": "service" | "registry".
     applications_config_path: str = "applications.json"
-    # OpenG2P Audit Manager: audit entries are also sent there when enabled and the URL is set.
-    audit_enabled: bool = True
+    # OpenG2P Audit Manager: audit entries are also sent there when the URL is set.
     audit_manager_url: str | None = None
     audit_timeout_seconds: float = 2.0
     audit_source: str = "/openg2p/central-rbac"
