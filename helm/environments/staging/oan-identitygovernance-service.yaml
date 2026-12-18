@@ -31,3 +31,5 @@ envVars:
   RBAC_SSO_PROVIDER_ID: '1'
   RBAC_IAM_ISSUER: '{{ tpl .Values.global.keycloakBaseUrl $ }}/realms/{{ .Values.envVars.RBAC_AUTH_REALM }}'
   RBAC_IAM_CLIENT_ID: staff-portal
+  # Audit Manager of this cluster (oan-helm chart oan-audit-manager, release audit-manager in namespace audit).
+  RBAC_AUDIT_MANAGER_URL: http://audit-manager.audit.svc.cluster.local

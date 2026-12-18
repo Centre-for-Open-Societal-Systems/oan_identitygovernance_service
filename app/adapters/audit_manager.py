@@ -1,4 +1,4 @@
-"""Sends each audit entry to the OpenG2P Audit Manager as a CloudEvent, fire-and-forget. Off unless enabled and a URL is set."""
+"""Sends each audit entry to the OpenG2P Audit Manager as a CloudEvent, fire-and-forget. Off while no URL is set."""
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -16,7 +16,7 @@ _tasks: set[asyncio.Task] = set()
 
 def emit(actor: str, action: str, target: str, before: dict | None = None, after: dict | None = None) -> None:
     """Never raises and never delays the request; a failed emission is logged."""
-    if not (_config.audit_enabled and _config.audit_manager_url):
+    if not _config.audit_manager_url:
         return
     event = {
         "specversion": "1.0",
