@@ -9,8 +9,8 @@
 //                    gets the <version>-staging.<build> tag, the chart is repackaged), then deploy both charts to
 //                    the QA cluster (qa.oanstaging.com) with oan-qa-kubeconfig and publish to repository/staging.
 //  main           -> builds and deploys nothing: ci/release-uat.sh finds the staging chart of this same source tree and
-//                    opens the oan-helm pull request that moves the UAT release file
-//                    (environments/ati/oan-identitygovernance-service.chart).
+//                    opens the oan-helm pull request that moves the UAT release files
+//                    (environments/ati/oan-identitygovernance-{service,gateway}.chart).
 //
 //  Tags:  <version of pyproject.toml>-<branch>.<build>, e.g. 0.0.0-develop.2 (= chart version), like oan_a2c.
 //  Credentials: aws-ecr-creds (ECR push/retag), oan-dev-kubeconfig / oan-qa-kubeconfig (file; the deployer
@@ -62,6 +62,9 @@ pipeline {
                         -f helm/environments/staging/oan-identitygovernance-service.yaml
                     helm lint helm/oan-identitygovernance-service \
                         -f helm/environments/uat/oan-identitygovernance-service.yaml
+                    for env in dev staging uat; do
+                        helm lint apisix/k8s -f "helm/environments/$env/oan-identitygovernance-gateway.yaml"
+                    done
                 '''
             }
         }
@@ -253,8 +256,8 @@ pipeline {
             }
         }
 
-        // main equals staging, so its image and chart exist already. Merging the pull request approves the release;
-        // ci/deploy-helm-uat.sh then installs it with helm/environments/uat.
+        // main equals staging, so its image and charts exist already. Merging the pull request approves the release;
+        // ci/deploy-helm-uat.sh then installs both charts with helm/environments/uat.
         stage('main → UAT release PR (oan-helm)') {
             when { branch 'main' }
             steps {

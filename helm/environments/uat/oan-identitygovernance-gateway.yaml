@@ -1,0 +1,17 @@
+# Values for the oan-identitygovernance-gateway chart (apisix/k8s) on UAT: ATI's oan-cluster.
+# Release `identitygovernance-gateway`, namespace `identitygovernance`. Installed by ci/deploy-helm-uat.sh after the
+# app, in the version of environments/ati/oan-identitygovernance-gateway.chart in oan-helm.
+#
+# Path of a request: Traefik (HTTPS ends here) -> Istio -> ati-platform route identitygovernance-service-oan (oan-helm
+# environments/ati/values/ati-platform.yaml, ingress.routes) -> APISIX -> this route -> the service.
+
+ingressClassName: apisix
+
+# Must equal global.hostname in oan-identitygovernance-service.yaml (RBAC_PUBLIC_URL, the OIDC redirect URI).
+host: identitygovernance-service-oan.ati.gov.et
+
+# APISIX only gets plain HTTP behind Traefik, so a redirect to HTTPS would loop.
+httpsRedirect: false
+
+serviceName: identitygovernance-oan-identitygovernance-service
+servicePort: 80
