@@ -12,3 +12,7 @@ servicePort: 80
 
 # Largest request body APISIX accepts, in bytes.
 maxBodySize: 1048576
+
+# true: APISIX terminates TLS; the route answers HTTPS only and plain HTTP gets a 301 to HTTPS.
+# false: TLS ends at a proxy in front of APISIX (UAT), which then only sees plain HTTP; the route answers it.
+httpsRedirect: true

@@ -9,12 +9,12 @@
 # - central-rbac-keycloak-client (key client_secret): secret of the hand-registered `central-rbac` client in the staff
 #   realm (standard flow and service account on, redirect URI https://<global.hostname>/auth/callback)
 #
-# No gateway values: the UI calls this service inside the cluster. The route chart (apisix/k8s) answers only HTTPS at
-# APISIX, and on ATI HTTPS ends at Traefik before it, so it would redirect to itself. If the service needs a public
-# address, route global.hostname straight to its Service in oan-helm environments/ati/values/ati-platform.yaml.
+# Its public route is the chart oan-identitygovernance-gateway (values next to this file), installed by the same script.
+# The UI does not use it: its server calls this Service inside the cluster.
 
 global:
-  # <name>-oan.ati.gov.et: the form ATI's *.ati.gov.et certificate covers.
+  # <name>-oan.ati.gov.et: the form ATI's *.ati.gov.et certificate covers. Must equal host in
+  # oan-identitygovernance-gateway.yaml.
   hostname: identitygovernance-service-oan.ati.gov.et
   keycloakBaseUrl: https://keycloak-oan.ati.gov.et
 

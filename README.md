@@ -55,5 +55,5 @@ The public host is routed by APISIX (oan_dev): the chart `apisix/k8s` holds the 
 Helm chart: `helm/oan-identitygovernance-service`; dev values: `helm/environments/dev/`.
 
 UAT (ATI's oan-cluster): Jenkins on `main` runs `ci/release-uat.sh`, which opens the oan-helm pull request that releases
-the build tested on staging. After it is merged, an operator runs `ci/deploy-helm-uat.sh` (values:
-`helm/environments/uat/`).
+the build tested on staging. After it is merged, an operator runs `ci/deploy-helm-uat.sh`, which
+installs the service and its route chart (values: `helm/environments/uat/`).
