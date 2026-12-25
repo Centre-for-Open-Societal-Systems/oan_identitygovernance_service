@@ -63,21 +63,28 @@ def is_managed(realm: str, client_id: str) -> bool:
     return key in _load_app_kinds() or key in _config.registry_applications
 
 
-_BUILTIN_KEYCLOAK_CLIENTS = frozenset({
-    "account",
-    "account-console",
-    "admin-cli",
-    "broker",
-    "realm-management",
-    "security-admin-console",
-})
+_BUILTIN_KEYCLOAK_CLIENTS = frozenset(
+    {
+        "account",
+        "account-console",
+        "admin-cli",
+        "broker",
+        "realm-management",
+        "security-admin-console",
+    }
+)
 
 
 async def managed_clients(realm: str) -> list[dict]:
     """The realm's clients registered in applications.json (or registry_applications), read live."""
     app_kinds = _load_app_kinds()
     clients = (await keycloak.request("GET", f"/{realm}/clients", params={"max": 1000})).json()
-    return [c for c in clients if f"{realm}/{c['clientId']}" in app_kinds or f"{realm}/{c['clientId']}" in _config.registry_applications]
+    return [
+        c
+        for c in clients
+        if f"{realm}/{c['clientId']}" in app_kinds
+        or f"{realm}/{c['clientId']}" in _config.registry_applications
+    ]
 
 
 async def unmanaged_clients(realm: str) -> list[dict]:
@@ -85,7 +92,8 @@ async def unmanaged_clients(realm: str) -> list[dict]:
     excluded = _BUILTIN_KEYCLOAK_CLIENTS | {_config.keycloak_client_id, _config.auth_client_id}
     clients = (await keycloak.request("GET", f"/{realm}/clients", params={"max": 1000})).json()
     return [
-        c for c in clients
+        c
+        for c in clients
         if c.get("clientId") and c["clientId"] not in excluded and not is_managed(realm, c["clientId"])
     ]
 
@@ -99,5 +107,7 @@ async def get_app(realm: str, client_id: str) -> dict:
     return client
 
 
-def audit(actor: str, action: str, target: str, before: dict | None = None, after: dict | None = None) -> None:
+def audit(
+    actor: str, action: str, target: str, before: dict | None = None, after: dict | None = None
+) -> None:
     audit_manager.emit(actor, action, target, before, after)

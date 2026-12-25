@@ -35,7 +35,9 @@ async def _provision(realm: str, targets: Callable[[], Awaitable[Targets]]) -> N
         try:
             user_ids, clients = await targets()
         except Exception:
-            _logger.exception("User provisioning in realm %s failed: cannot read the affected users or applications", realm)
+            _logger.exception(
+                "User provisioning in realm %s failed: cannot read the affected users or applications", realm
+            )
             return
         for client in clients:
             try:
@@ -58,7 +60,14 @@ async def _provision_service(realm: str, client: dict, user_ids: list[str]) -> N
                 roles = sorted(r["name"] for r in (await keycloak.request("GET", path)).json())
                 await svc.ensure_user(realm, client_id, user, roles)
             except RbacError as e:
-                _logger.error("User %s was not provisioned in %s/%s: %s %s", user_id, realm, client_id, e.code, e.message)
+                _logger.error(
+                    "User %s was not provisioned in %s/%s: %s %s",
+                    user_id,
+                    realm,
+                    client_id,
+                    e.code,
+                    e.message,
+                )
                 # The service is down, has no such endpoint or no login option: the other users would fail the same way.
                 if e.code == "SERVICE_UNREACHABLE" or "-> 404" in e.message:
                     return

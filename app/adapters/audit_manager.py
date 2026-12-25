@@ -1,7 +1,8 @@
 """Sends each audit entry to the OpenG2P Audit Manager as a CloudEvent, fire-and-forget. Off while no URL is set."""
+
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -23,7 +24,7 @@ def emit(actor: str, action: str, target: str, before: dict | None = None, after
         "id": str(uuid4()),
         "source": _config.audit_source,
         "type": f"org.openg2p.central_rbac.{action}",
-        "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+        "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
         "datacontenttype": "application/json",
         "data": {
             "actor": {"type": "user", "id": actor, "username": actor},
@@ -46,6 +47,8 @@ async def _post(event: dict) -> None:
         _client = _client or httpx.AsyncClient(timeout=_config.audit_timeout_seconds)
         r = await _client.post(f"{_config.audit_manager_url.rstrip('/')}/v1/auditmanager/events", json=event)
         if r.status_code != 202:
-            _logger.warning("Audit Manager returned %s for event %s: %s", r.status_code, event["id"], r.text[:200])
+            _logger.warning(
+                "Audit Manager returned %s for event %s: %s", r.status_code, event["id"], r.text[:200]
+            )
     except Exception as e:
         _logger.warning("Audit emission failed for event %s: %s", event["id"], e)

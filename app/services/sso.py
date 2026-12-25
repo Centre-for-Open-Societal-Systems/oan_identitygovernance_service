@@ -16,18 +16,25 @@ from app.envelope import RbacError
 
 _config = Settings.get_config(strict=False)
 
-_FORM_ID = re.compile(r"<form\b[^>]*\bid=[\"']kc-form-login[\"'][^>]*action=[\"']([^\"']+)[\"']", re.IGNORECASE)
+_FORM_ID = re.compile(
+    r"<form\b[^>]*\bid=[\"']kc-form-login[\"'][^>]*action=[\"']([^\"']+)[\"']", re.IGNORECASE
+)
 _FORM_ACTION = re.compile(r"action=[\"']([^\"']+)[\"']", re.IGNORECASE)
 _COOKIE_VALUE = re.compile(r"^[^=]+=([^;]*)")
 
 
 def enabled() -> bool:
-    return bool(_config.sso_iam_url and _config.sso_provider_id and _config.iam_issuer and _config.iam_client_id)
+    return bool(
+        _config.sso_iam_url and _config.sso_provider_id and _config.iam_issuer and _config.iam_client_id
+    )
 
 
 def _cookie(headers: list[str], name: str) -> str | None:
     """Last non-empty value of `{prefix}{name}`, falling back to bare `name`."""
-    names = [n.lower() + "=" for n in ((_config.sso_cookie_prefix + name,) if _config.sso_cookie_prefix else ()) + (name,)]
+    names = [
+        n.lower() + "="
+        for n in ((_config.sso_cookie_prefix + name,) if _config.sso_cookie_prefix else ()) + (name,)
+    ]
     found = None
     for header in headers:
         header = header.strip()
@@ -52,12 +59,20 @@ async def login(username: str, password: str) -> str:
     base = _config.sso_iam_url.rstrip("/")
     async with httpx.AsyncClient(timeout=_config.http_timeout) as c:
         started = await _send(
-            c, "POST", f"{base}/auth/start_authentication_transaction", "IAM",
-            params={"id": _config.sso_provider_id, "redirect_uri": _config.sso_return_url or _config.public_url},
+            c,
+            "POST",
+            f"{base}/auth/start_authentication_transaction",
+            "IAM",
+            params={
+                "id": _config.sso_provider_id,
+                "redirect_uri": _config.sso_return_url or _config.public_url,
+            },
         )
         redirect_url = (started.json() if started.status_code == 200 else {}).get("redirectUrl")
         if not redirect_url:
-            raise RbacError("SSO_UNAVAILABLE", f"IAM start_authentication_transaction answered {started.status_code}", 502)
+            raise RbacError(
+                "SSO_UNAVAILABLE", f"IAM start_authentication_transaction answered {started.status_code}", 502
+            )
 
         page = await _send(c, "GET", redirect_url, "Keycloak login page", follow_redirects=True)
         if page.status_code >= 400:
@@ -69,7 +84,10 @@ async def login(username: str, password: str) -> str:
 
         # A 200 means Keycloak re-rendered the form: wrong credentials.
         signed = await _send(
-            c, "POST", action, "Keycloak sign-in",
+            c,
+            "POST",
+            action,
+            "Keycloak sign-in",
             data={"username": username, "password": password, "credentialId": ""},
         )
         if signed.status_code >= 500:
