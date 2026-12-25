@@ -66,6 +66,7 @@ class ServiceAdapter:
     POST  /roles {role}                                  create
     DELETE /permissions {role, doctype, permlevel}       remove one rule; a role with rules cannot be deleted
     DELETE /roles/{role}                                 delete
+    POST  /delegated-users {realm, client_id, sub, ...}  ensure the user's account exists
     GET  /permissions?role=&doctype=                    rows (one per role, level) with a 0/1 per right
     PUT   /permissions {role, doctype, permlevel, permissions: {right: bool}}
 
@@ -94,6 +95,15 @@ class ServiceAdapter:
         if r.status_code >= 400:
             raise RbacError("SERVICE_ERROR", f"{method} {path} -> {r.status_code}: {r.text[:300]}", 502)
         return r.json() if r.content else {}
+
+    async def ensure_user(self, realm: str, client_id: str, user: dict, roles: list[str]) -> None:
+        """Create the account of the Keycloak user `user` unless the service already has it."""
+        body = {
+            "realm": realm, "client_id": client_id, "sub": user["id"], "username": user.get("username"),
+            "email": user.get("email"), "first_name": user.get("firstName"), "last_name": user.get("lastName"),
+            "roles": roles,
+        }
+        await self.request("POST", "/delegated-users", json=body)
 
     async def create_role(self, name: str) -> bool:
         """True when the service created the role, False when it already had it (409 DUPLICATE_ENTRY)."""

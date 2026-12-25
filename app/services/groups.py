@@ -1,11 +1,22 @@
 """Keycloak groups: a group holds the client roles of onboarded applications, and its members inherit them.
 Nothing about a group is stored here."""
 
+import logging
+
 from app.envelope import RbacError
 from app.keycloak import keycloak
 from app.schemas import GroupOut
 from app.services.common import audit, check_realm, managed_clients
+from app.services.provisioning import (
+    group_lineage,
+    group_tree,
+    member_ids,
+    provision_later,
+    role_clients,
+)
 from app.services.users import _kc_role_reps, _resolve_roles
+
+_logger = logging.getLogger(__name__)
 
 
 async def get_group(realm: str, group_id: str) -> dict:
@@ -39,7 +50,19 @@ async def update_group(actor: str, realm: str, group_id: str, name: str) -> Grou
 
 async def delete_group(actor: str, realm: str, group_id: str) -> dict:
     before = await get_group(realm, group_id)
+    # Members and roles cannot be read once the group is gone.
+    lost = None
+    try:
+        tree = await group_tree(realm, group_id)
+        lost = await member_ids(realm, tree), await role_clients(realm, tree + (await group_lineage(realm, before))[1:])
+    except Exception:
+        _logger.exception("Members of group %s/%s will not be provisioned: cannot read them", realm, before.get("path"))
     await keycloak.request("DELETE", f"/{realm}/groups/{group_id}", expect=(204, 404))
+    if lost:
+        async def targets():
+            return lost
+
+        provision_later(realm, targets)
     audit(actor, "group.delete", f"{realm}/{before.get('path')}", before={"id": group_id})
     return {"id": group_id, "name": before["name"], "deleted": True}
 
@@ -61,6 +84,11 @@ async def assign_role(actor: str, realm: str, group_id: str, ref: dict, grant: b
     reps = await _kc_role_reps(realm, client, [name])
     mapping = f"/{realm}/groups/{group_id}/role-mappings/clients/{client['id']}"
     await keycloak.request("POST" if grant else "DELETE", mapping, json=reps)
+
+    async def targets():
+        return await member_ids(realm, await group_tree(realm, group_id)), [client]
+
+    provision_later(realm, targets)
     audit(actor, "group.role.grant" if grant else "group.role.revoke", f"{realm}/{group.get('path')}", after={"role": f"{client['clientId']}/{name}"})
     return await group_roles(realm, group_id)
 
@@ -74,5 +102,10 @@ async def set_member(actor: str, realm: str, group_id: str, user_id: str, join: 
     group = await get_group(realm, group_id)
     user = await keycloak.get_user(realm, user_id)
     await keycloak.request("PUT" if join else "DELETE", f"/{realm}/users/{user_id}/groups/{group_id}", expect=(204,))
+
+    async def targets():
+        return [user_id], await role_clients(realm, await group_lineage(realm, group))
+
+    provision_later(realm, targets)
     audit(actor, "group.member.add" if join else "group.member.remove", f"{realm}/{group.get('path')}", after={"user": user.get("username")})
     return {"group_id": group_id, "user_id": user_id, "username": user.get("username"), "member": join}
