@@ -77,6 +77,7 @@ class UserIn(BaseModel):
 
 class PasswordResetIn(BaseModel):
     """Leave `password` empty to have one generated."""
+
     password: str | None = Field(default=None, min_length=8)
 
 
@@ -111,9 +112,13 @@ class ApplicationOut(BaseModel):
     def of(cls, realm: str, client: dict):
         return cls(
             kind=app_kind(realm, client["clientId"]),
-            realm=realm, client_id=client["clientId"], admin_api_url=client.get("rootUrl") or None,
-            backend_url=client.get("adminUrl") or None, frontend_url=client.get("baseUrl") or None,
-            description=client.get("description") or None, enabled=client.get("enabled", True),
+            realm=realm,
+            client_id=client["clientId"],
+            admin_api_url=client.get("rootUrl") or None,
+            backend_url=client.get("adminUrl") or None,
+            frontend_url=client.get("baseUrl") or None,
+            description=client.get("description") or None,
+            enabled=client.get("enabled", True),
         )
 
 
@@ -160,8 +165,12 @@ class UserOut(BaseModel):
     def of(cls, rep: dict):
         """From a Keycloak user representation."""
         return cls(
-            id=rep["id"], username=rep.get("username"), email=rep.get("email"),
-            first_name=rep.get("firstName"), last_name=rep.get("lastName"), enabled=rep.get("enabled", True),
+            id=rep["id"],
+            username=rep.get("username"),
+            email=rep.get("email"),
+            first_name=rep.get("firstName"),
+            last_name=rep.get("lastName"),
+            enabled=rep.get("enabled", True),
             location_codes=(rep.get("attributes") or {}).get("location_codes", []),
         )
 
@@ -194,6 +203,8 @@ class GroupOut(BaseModel):
     def of(cls, rep: dict):
         """From a Keycloak group representation."""
         return cls(
-            id=rep["id"], name=rep["name"], path=rep.get("path"),
+            id=rep["id"],
+            name=rep["name"],
+            path=rep.get("path"),
             sub_groups=[cls.of(g) for g in rep.get("subGroups") or []],
         )

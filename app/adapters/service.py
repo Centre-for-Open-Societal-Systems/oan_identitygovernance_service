@@ -1,4 +1,5 @@
 """Calls to a managed service's admin API. The service writes its own role to Keycloak as well."""
+
 from urllib.parse import urlparse
 
 import httpx
@@ -7,7 +8,22 @@ from app.config import Settings
 from app.envelope import RbacError
 
 _config = Settings.get_config(strict=False)
-_RIGHTS = ("select", "read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email", "report", "import", "export", "share")
+_RIGHTS = (
+    "select",
+    "read",
+    "write",
+    "create",
+    "delete",
+    "submit",
+    "cancel",
+    "amend",
+    "print",
+    "email",
+    "report",
+    "import",
+    "export",
+    "share",
+)
 
 
 def _service_admin_url(url: str) -> str:
@@ -25,7 +41,9 @@ async def discover_application(admin_api_url: str, realm: str) -> str:
     redirects, a timeout and a size cap, since the URL comes from the operator."""
     admin = _service_admin_url(admin_api_url)
     parsed = urlparse(admin)
-    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")):
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
+    ):
         raise RbacError("BAD_ADMIN_API_URL", "The admin API URL must be https", 400)
     url = f"{admin[: -len('/v1/admin')]}/v1/auth/iam/providers"
     try:
@@ -34,13 +52,17 @@ async def discover_application(admin_api_url: str, realm: str) -> str:
     except httpx.HTTPError as e:
         raise RbacError("SERVICE_UNREACHABLE", str(e), 502)
     if r.status_code != 200 or len(r.content) > _DISCOVERY_MAX_BYTES:
-        raise RbacError("SERVICE_ERROR", f"GET {parsed.path or ''}/auth/iam/providers answered {r.status_code}", 502)
+        raise RbacError(
+            "SERVICE_ERROR", f"GET {parsed.path or ''}/auth/iam/providers answered {r.status_code}", 502
+        )
     try:
         providers = r.json()["data"]["providers"]
     except (ValueError, KeyError, TypeError):
         raise RbacError("SERVICE_ERROR", "The service's login options are not in the expected shape", 502)
     if not any("application" in p for p in providers):
-        raise RbacError("DISCOVERY_UNSUPPORTED", "This service does not report its client; give client_id", 409)
+        raise RbacError(
+            "DISCOVERY_UNSUPPORTED", "This service does not report its client; give client_id", 409
+        )
     row = next((p for p in providers if p.get("key") == realm), None)
     if not row:
         # The key is only a label, so a service with a single client-bound option is not rejected for naming it otherwise.
@@ -77,9 +99,13 @@ class ServiceAdapter:
     def __init__(self, client: dict, token: str) -> None:
         """`client` is the application's Keycloak client; its root URL is the admin API."""
         if not client.get("rootUrl"):
-            raise RbacError("NO_ADMIN_API", f"Application {client['clientId']} has no admin API URL (root URL)", 409)
+            raise RbacError(
+                "NO_ADMIN_API", f"Application {client['clientId']} has no admin API URL (root URL)", 409
+            )
         headers = {"Authorization": f"Bearer {token}"}
-        self._http = httpx.AsyncClient(base_url=_service_admin_url(client["rootUrl"]), headers=headers, timeout=_config.http_timeout)
+        self._http = httpx.AsyncClient(
+            base_url=_service_admin_url(client["rootUrl"]), headers=headers, timeout=_config.http_timeout
+        )
 
     async def __aenter__(self) -> "ServiceAdapter":
         return self
@@ -99,8 +125,13 @@ class ServiceAdapter:
     async def ensure_user(self, realm: str, client_id: str, user: dict, roles: list[str]) -> None:
         """Create the account of the Keycloak user `user` unless the service already has it."""
         body = {
-            "realm": realm, "client_id": client_id, "sub": user["id"], "username": user.get("username"),
-            "email": user.get("email"), "first_name": user.get("firstName"), "last_name": user.get("lastName"),
+            "realm": realm,
+            "client_id": client_id,
+            "sub": user["id"],
+            "username": user.get("username"),
+            "email": user.get("email"),
+            "first_name": user.get("firstName"),
+            "last_name": user.get("lastName"),
             "roles": roles,
         }
         await self.request("POST", "/delegated-users", json=body)
@@ -143,7 +174,15 @@ class ServiceAdapter:
     async def set_permissions(self, name: str, pairs: list[dict]) -> None:
         """Grant `pairs` and revoke every other right the role holds on those (doctype, level) rules or on any it holds today."""
         wanted = {(p["resource"], p.get("permlevel") or 0, p["action"]) for p in pairs}
-        current = {(p["resource"], p.get("permlevel") or 0, p["action"]) for p in await self.get_permissions(name)}
+        current = {
+            (p["resource"], p.get("permlevel") or 0, p["action"]) for p in await self.get_permissions(name)
+        }
         for doctype, level in sorted({(d, l) for d, l, _ in wanted | current}):
-            rights = {a: (doctype, level, a) in wanted for a in _RIGHTS if (doctype, level, a) in wanted | current}
-            await self.request("PUT", "/permissions", json={"role": name, "doctype": doctype, "permlevel": level, "permissions": rights})
+            rights = {
+                a: (doctype, level, a) in wanted for a in _RIGHTS if (doctype, level, a) in wanted | current
+            }
+            await self.request(
+                "PUT",
+                "/permissions",
+                json={"role": name, "doctype": doctype, "permlevel": level, "permissions": rights},
+            )

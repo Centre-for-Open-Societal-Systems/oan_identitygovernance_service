@@ -62,12 +62,12 @@ Arrows 1 and 2 are calls made on a change. Arrow 3, the two-way arrow between th
 
 ### 2.1 Realms
 
-| Realm      | Purpose                                                                                                                                                     |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `master` | Keycloak's own admin realm. Holds the`central-rbac` client and the service accounts that administer other realms. No end users.                           |
+| Realm    | Purpose                                                                                                                                             |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `master` | Keycloak's own admin realm. Holds the`central-rbac` client and the service accounts that administer other realms. No end users.                     |
 | `staff`  | Staff users and the staff portal applications.**[V]** this realm exists on dev with 53 `.gov.et` users, and IAM already creates client roles in it. |
-| `agent`  | Agent users. Seen in an earlier failed login (discovery URL returned 404), so its state on dev is unknown.                                                  |
-| others     | Added the same way. A new audience means a new realm, not new code.                                                                                         |
+| `agent`  | Agent users. Seen in an earlier failed login (discovery URL returned 404), so its state on dev is unknown.                                          |
+| others   | Added the same way. A new audience means a new realm, not new code.                                                                                 |
 
 Every central RBAC record carries a realm. A role or user always belongs to one realm.
 
@@ -197,7 +197,7 @@ Two directions, both run by the central RBAC using its service account.
 | Central RBAC to Keycloak        | On application and user changes            | Creates the client for an application and the user records. Roles are not written this way.                                                              |
 | Service and Keycloak, both ways | Service's own schedule plus on role change | The service creates its roles in Keycloak through its own client, and syncs users and roles from Keycloak into its own database (for example grievance). |
 | Keycloak to central RBAC        | Schedule plus on demand                    | Reads clients, client roles and users in a realm and updates the registry. Catches changes made directly in Keycloak.                                    |
-| Service to central RBAC         | Service reports role changes               | Marks them`pending` for acceptance (3.4).                                                                                                              |
+| Service to central RBAC         | Service reports role changes               | Marks them`pending` for acceptance (3.4).                                                                                                                |
 
 User sync from Keycloak is read-only on credentials. Only identity fields, status, groups and attributes are copied.
 
@@ -229,14 +229,14 @@ The drift report is report only.
 
 ## 7. Data model (sketch)
 
-| Table                               | Key fields                                                                                           |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `realms`                          | name, keycloak realm id, status                                                                      |
-| `applications`                    | id, realm, mnemonic (Keycloak client id), admin API url, admin API secret reference                  |
-| `roles`                           | id, application, name, keycloak role id, status (`active`, `pending`, `failed`, `imported`, `disabled`), error |
-| `allowed_permissions`             | application, resource, action (the allow-list in 3.3)                                                |
-| `audit_log`                       | actor, action, target, before, after, time                                                           |
-| `sync_runs`                       | realm, direction, started, finished, counts, errors                                                  |
+| Table                 | Key fields                                                                                                     |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `realms`              | name, keycloak realm id, status                                                                                |
+| `applications`        | id, realm, mnemonic (Keycloak client id), admin API url, admin API secret reference                            |
+| `roles`               | id, application, name, keycloak role id, status (`active`, `pending`, `failed`, `imported`, `disabled`), error |
+| `allowed_permissions` | application, resource, action (the allow-list in 3.3)                                                          |
+| `audit_log`           | actor, action, target, before, after, time                                                                     |
+| `sync_runs`           | realm, direction, started, finished, counts, errors                                                            |
 
 These tables live in the central RBAC's own database and hold only what no other system owns. Everything else is read live:
 

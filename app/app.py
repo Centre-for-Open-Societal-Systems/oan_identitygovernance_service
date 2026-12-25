@@ -2,9 +2,7 @@
 
 from .config import Settings
 
-_config = Settings.get_config(
-    strict=False
-)  # before any library module reads its own config
+_config = Settings.get_config(strict=False)  # before any library module reads its own config
 
 from openg2p_fastapi_common.app import Initializer as BaseInitializer
 
