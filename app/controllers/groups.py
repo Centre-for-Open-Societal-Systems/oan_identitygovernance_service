@@ -33,15 +33,33 @@ class GroupsController(BaseController):
     async def create_group(self, body: schemas.GroupIn, p: Principal = Depends(require(*WRITE_USERS))):
         return ok(await groups_svc.create_group(p.username, body.realm, body.name, body.parent_id))
 
-    async def list_groups(self, realm: str, search: str | None = None, first: int = 0, max: int = 50, _: Principal = Depends(require(*READ_USERS))):
-        params = {"first": first, "max": min(max, 200), "briefRepresentation": "true", **({"search": search} if search else {})}
+    async def list_groups(
+        self,
+        realm: str,
+        search: str | None = None,
+        first: int = 0,
+        max: int = 50,
+        _: Principal = Depends(require(*READ_USERS)),
+    ):
+        params = {
+            "first": first,
+            "max": min(max, 200),
+            "briefRepresentation": "true",
+            **({"search": search} if search else {}),
+        }
         reps = (await keycloak.request("GET", f"/{check_realm(realm)}/groups", params=params)).json()
         return ok([GroupOut.of(g) for g in reps])
 
     async def get_group(self, group_id: str, realm: str, _: Principal = Depends(require(*READ_USERS))):
         return ok(GroupOut.of(await groups_svc.get_group(realm, group_id)))
 
-    async def update_group(self, group_id: str, realm: str, body: schemas.GroupUpdateIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def update_group(
+        self,
+        group_id: str,
+        realm: str,
+        body: schemas.GroupUpdateIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         return ok(await groups_svc.update_group(p.username, realm, group_id, body.name))
 
     async def delete_group(self, group_id: str, realm: str, p: Principal = Depends(require(*WRITE_USERS))):
@@ -51,19 +69,52 @@ class GroupsController(BaseController):
         """Client roles the group holds in each onboarded application, read live from Keycloak."""
         return ok(await groups_svc.group_roles(check_realm(realm), group_id))
 
-    async def grant(self, group_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def grant(
+        self,
+        group_id: str,
+        realm: str,
+        body: schemas.RoleAssignIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         """Give the group a client role of an onboarded application; its members inherit it."""
         return ok(await groups_svc.assign_role(p.username, realm, group_id, body.model_dump(), True))
 
-    async def revoke(self, group_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def revoke(
+        self,
+        group_id: str,
+        realm: str,
+        body: schemas.RoleAssignIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         return ok(await groups_svc.assign_role(p.username, realm, group_id, body.model_dump(), False))
 
-    async def members(self, group_id: str, realm: str, first: int = 0, max: int = 50, _: Principal = Depends(require(*READ_USERS))):
-        return ok([UserOut.of(u) for u in await groups_svc.list_members(check_realm(realm), group_id, first, max)])
+    async def members(
+        self,
+        group_id: str,
+        realm: str,
+        first: int = 0,
+        max: int = 50,
+        _: Principal = Depends(require(*READ_USERS)),
+    ):
+        return ok(
+            [UserOut.of(u) for u in await groups_svc.list_members(check_realm(realm), group_id, first, max)]
+        )
 
-    async def add_member(self, group_id: str, realm: str, body: schemas.GroupMemberIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def add_member(
+        self,
+        group_id: str,
+        realm: str,
+        body: schemas.GroupMemberIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         """Put the user in the group, so they hold the roles the group holds."""
         return ok(await groups_svc.set_member(p.username, check_realm(realm), group_id, body.user_id, True))
 
-    async def remove_member(self, group_id: str, realm: str, body: schemas.GroupMemberIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def remove_member(
+        self,
+        group_id: str,
+        realm: str,
+        body: schemas.GroupMemberIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         return ok(await groups_svc.set_member(p.username, check_realm(realm), group_id, body.user_id, False))
