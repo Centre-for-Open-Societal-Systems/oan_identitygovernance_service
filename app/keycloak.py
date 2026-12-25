@@ -18,6 +18,10 @@ def use_caller_token(token: str) -> None:
     _caller_token.set(token)
 
 
+def caller_token() -> str | None:
+    return _caller_token.get()
+
+
 class Keycloak:
     """Keycloak admin client. Every call is made with the signed-in operator's own token, so Keycloak enforces the
     operator's `realm-management` roles itself; this service has no admin identity of its own."""

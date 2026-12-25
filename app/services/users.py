@@ -7,6 +7,7 @@ from app.envelope import RbacError
 from app.keycloak import keycloak
 from app.schemas import UserCreatedOut, UserOut
 from app.services.common import audit, check_realm, get_app
+from app.services.provisioning import group_lineage, provision_later, role_clients
 
 
 async def _resolve_roles(realm: str, refs: list[dict]) -> list[tuple[str, dict]]:
@@ -69,6 +70,16 @@ async def create_user(actor: str, data: dict) -> UserCreatedOut:
     if data.get("send_invite", True) and not data.get("temporary_password") and not data.get("generate_temporary_password"):
         await keycloak.request("PUT", f"/{realm}/users/{kc_id}/execute-actions-email", json=["UPDATE_PASSWORD", "VERIFY_EMAIL"])
 
+    async def targets():
+        clients = {client["id"]: client for _, client in resolved}
+        if data.get("groups"):
+            for group in (await keycloak.request("GET", f"/{realm}/users/{kc_id}/groups")).json():
+                clients.update({c["id"]: c for c in await role_clients(realm, await group_lineage(realm, group))})
+        return [kc_id], list(clients.values())
+
+    if resolved or data.get("groups"):
+        provision_later(realm, targets)
+
     audit(actor, "user.create", f"{realm}/{data['username']}", after={"keycloak_id": kc_id, "roles": [f"{c['clientId']}/{n}" for n, c in resolved]})
     generated = password if data.get("generate_temporary_password") else None
     return UserCreatedOut(**UserOut.of(await keycloak.get_user(realm, kc_id)).model_dump(), temporary_password=generated)
@@ -125,5 +136,10 @@ async def assign_role(actor: str, realm: str, user_id: str, ref: dict, grant: bo
         await keycloak.add_client_roles(realm, user_id, client["id"], reps)
     else:
         await keycloak.request("DELETE", f"/{realm}/users/{user_id}/role-mappings/clients/{client['id']}", json=reps)
+
+    async def targets():
+        return [user_id], [client]
+
+    provision_later(realm, targets)
     audit(actor, "user.role.grant" if grant else "user.role.revoke", f"{realm}/{user.get('username')}", after={"role": f"{client['clientId']}/{name}"})
     return UserOut.of(user)
