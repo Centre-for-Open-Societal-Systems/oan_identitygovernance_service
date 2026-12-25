@@ -1,0 +1,40 @@
+# Values for the oan-identitygovernance-service chart (helm/oan-identitygovernance-service) on UAT: ATI's oan-cluster.
+# Release `identitygovernance`, namespace `identitygovernance`. Installed by ci/deploy-helm-uat.sh.
+#
+# Not set here: image.repository and image.tag. UAT installs the chart staging tested, which names both. Which version
+# that is: environments/ati/oan-identitygovernance-service.chart in oan-helm, the UAT release file.
+#
+# Needed in namespace identitygovernance before an install (ci/deploy-helm-uat.sh checks both):
+# - ecr-creds: private ECR; ATI's ecr-creds-refresh CronJob writes it
+# - central-rbac-keycloak-client (key client_secret): secret of the hand-registered `central-rbac` client in the staff
+#   realm (standard flow and service account on, redirect URI https://<global.hostname>/auth/callback)
+#
+# No gateway values: the UI calls this service inside the cluster. The route chart (apisix/k8s) answers only HTTPS at
+# APISIX, and on ATI HTTPS ends at Traefik before it, so it would redirect to itself. If the service needs a public
+# address, route global.hostname straight to its Service in oan-helm environments/ati/values/ati-platform.yaml.
+
+global:
+  # <name>-oan.ati.gov.et: the form ATI's *.ati.gov.et certificate covers.
+  hostname: identitygovernance-service-oan.ati.gov.et
+  keycloakBaseUrl: https://keycloak-oan.ati.gov.et
+
+image:
+  # The packaged chart keeps the default registry (docker.io), so it is set here.
+  registry: 379220350808.dkr.ecr.ap-south-1.amazonaws.com
+  pullPolicy: IfNotPresent
+  # ATI nodes have no ECR role.
+  pullSecrets:
+  - ecr-creds
+
+istio:
+  enabled: false
+
+# Username and password sign-in through the staff IAM (POST /auth/sso/login), used by the identitygovernance-ui.
+# Provider 1 is the Keycloak `staff` realm login (client staff-portal).
+envVars:
+  RBAC_SSO_IAM_URL: https://staff-iam-oan.ati.gov.et
+  RBAC_SSO_PROVIDER_ID: '1'
+  RBAC_IAM_ISSUER: https://keycloak-oan.ati.gov.et/realms/staff
+  RBAC_IAM_CLIENT_ID: staff-portal
+  # On ATI, Audit Manager is part of commons-services.
+  RBAC_AUDIT_MANAGER_URL: http://commons-services-auditmanager.commons.svc.cluster.local
