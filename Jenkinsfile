@@ -8,6 +8,9 @@
 //  staging        -> promote what develop built from the same source tree (ci/package_chart.py promote: the image
 //                    gets the <version>-staging.<build> tag, the chart is repackaged), then deploy both charts to
 //                    the QA cluster (qa.oanstaging.com) with oan-qa-kubeconfig and publish to repository/staging.
+//  main           -> builds and deploys nothing: ci/release-uat.sh finds the staging chart of this same source tree and
+//                    opens the oan-helm pull request that moves the UAT release file
+//                    (environments/ati/oan-identitygovernance-service.chart).
 //
 //  Tags:  <version of pyproject.toml>-<branch>.<build>, e.g. 0.0.0-develop.2 (= chart version), like oan_a2c.
 //  Credentials: aws-ecr-creds (ECR push/retag), oan-dev-kubeconfig / oan-qa-kubeconfig (file; the deployer
@@ -57,6 +60,8 @@ pipeline {
                         -f helm/environments/dev/oan-identitygovernance-service.yaml
                     helm lint helm/oan-identitygovernance-service \
                         -f helm/environments/staging/oan-identitygovernance-service.yaml
+                    helm lint helm/oan-identitygovernance-service \
+                        -f helm/environments/uat/oan-identitygovernance-service.yaml
                 '''
             }
         }
@@ -244,6 +249,17 @@ pipeline {
                     withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
                         sh 'python3 ci/package_chart.py gateway-publish'
                     }
+                }
+            }
+        }
+
+        // main equals staging, so its image and chart exist already. Merging the pull request approves the release;
+        // ci/deploy-helm-uat.sh then installs it with helm/environments/uat.
+        stage('main → UAT release PR (oan-helm)') {
+            when { branch 'main' }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh 'bash ci/release-uat.sh'
                 }
             }
         }
