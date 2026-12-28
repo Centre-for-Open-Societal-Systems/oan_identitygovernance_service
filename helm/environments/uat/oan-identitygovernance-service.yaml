@@ -1,10 +1,11 @@
 # Values for the oan-identitygovernance-service chart (helm/oan-identitygovernance-service) on UAT: ATI's oan-cluster.
-# Release `identitygovernance`, namespace `identitygovernance`. Installed by ci/deploy-helm-uat.sh.
+# Release `identitygovernance`, namespace `identitygovernance`. Installed by oan-helm's
+# environments/ati/install/identitygovernance.sh.
 #
 # Not set here: image.repository and image.tag. UAT installs the chart staging tested, which names both. Which version
 # that is: environments/ati/oan-identitygovernance-service.chart in oan-helm, the UAT release file.
 #
-# Needed in namespace identitygovernance before an install (ci/deploy-helm-uat.sh checks both):
+# Needed in namespace identitygovernance before an install (the install script checks both):
 # - ecr-creds: private ECR; ATI's ecr-creds-refresh CronJob writes it
 # - central-rbac-keycloak-client (key client_secret): secret of the hand-registered `central-rbac` client in the staff
 #   realm (standard flow and service account on, redirect URI https://<global.hostname>/auth/callback)
@@ -19,8 +20,6 @@ global:
   keycloakBaseUrl: https://keycloak-oan.ati.gov.et
 
 image:
-  # The packaged chart keeps the default registry (docker.io), so it is set here.
-  registry: 379220350808.dkr.ecr.ap-south-1.amazonaws.com
   pullPolicy: IfNotPresent
   # ATI nodes have no ECR role.
   pullSecrets:

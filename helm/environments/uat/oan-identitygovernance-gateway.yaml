@@ -1,6 +1,7 @@
 # Values for the oan-identitygovernance-gateway chart (apisix/k8s) on UAT: ATI's oan-cluster.
-# Release `identitygovernance-gateway`, namespace `identitygovernance`. Installed by ci/deploy-helm-uat.sh after the
-# app, in the version of environments/ati/oan-identitygovernance-gateway.chart in oan-helm.
+# Release `identitygovernance-gateway`, namespace `identitygovernance`. Installed by oan-helm's
+# environments/ati/install/identitygovernance.sh after the app, in the version of its
+# environments/ati/oan-identitygovernance-gateway.chart.
 #
 # Path of a request: Traefik (HTTPS ends here) -> Istio -> ati-platform route identitygovernance-service-oan (oan-helm
 # environments/ati/values/ati-platform.yaml, ingress.routes) -> APISIX -> this route -> the service.
