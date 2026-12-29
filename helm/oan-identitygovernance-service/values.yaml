@@ -5,7 +5,7 @@ global:
   keycloakBaseUrl: 'https://keycloak.{{ .Release.Namespace }}.openg2p.org'
 
 image:
-  registry: docker.io
+  registry: ""  # the packaged chart has the full ECR name in repository
   repository: openg2p/oan-identitygovernance-service
   tag: develop
   pullPolicy: Always

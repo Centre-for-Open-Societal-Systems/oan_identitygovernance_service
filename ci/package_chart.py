@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package helm/oan-identitygovernance-service with this build's image, promote it to staging and publish it to oan-helm.
 
-Run by the Jenkins stages of every develop and staging build. The steps are oan-helm's scripts/ci/app_chart.py;
+Run by the Jenkins stages of every develop, staging and main build. The steps are oan-helm's scripts/ci/app_chart.py;
 this file only holds the constants of this repository and loads that file at OAN_HELM_REF:
 
     package_chart.py version   the chart version, also the image tag: <version>-develop.<BUILD_NUMBER> on develop,
@@ -10,6 +10,10 @@ this file only holds the constants of this repository and loads that file at OAN
     package_chart.py promote   staging: the develop chart of this source tree, its image also tagged for staging
     package_chart.py publish   adds built-chart/ to repository/<branch>/ of oan-helm
     package_chart.py gateway-package, gateway-publish   the same for the routes chart apisix/k8s
+    package_chart.py release-uat   main: opens the oan-helm pull request that points UAT at the release candidate
+
+On main the version is <version>-rc.<BUILD_NUMBER>, a release candidate for UAT: promote takes the staging chart of this
+source tree, and publish adds it to repository/staging/ (config entry "release_candidate").
 
 See the docstring of app_chart.py for the environment each action needs.
 """
@@ -46,6 +50,12 @@ CONFIG = {
         "source": "apisix/k8s",
         "release_name": "identitygovernance-gateway",
         "values_overlay": "helm/environments/dev/oan-identitygovernance-gateway.yaml",
+    },
+    "release_candidate": {
+        "values_overlay": "helm/environments/uat/oan-identitygovernance-service.yaml",
+        "gateway_values_overlay": "helm/environments/uat/oan-identitygovernance-gateway.yaml",
+        "install": 'Then run ONLY="identitygovernance identitygovernance-gateway" '
+        "environments/ati/install/identitygovernance.sh from an up-to-date oan-helm main.",
     },
 }
 

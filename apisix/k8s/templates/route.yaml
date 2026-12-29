@@ -1,7 +1,7 @@
 {{- /*
 Everything the service serves goes to it: the API has its own authentication (operator tokens, or the login cookie),
-so the gateway only terminates TLS and forwards. HTTPS only: plain HTTP gets a 301, because without it an exact-host
-route would answer HTTP itself before the edge redirect.
+so the gateway only forwards. httpsRedirect true: HTTPS only, plain HTTP gets a 301, because without it an exact-host
+route would answer HTTP itself before the edge redirect. false: TLS ends before APISIX, one route answers everything.
 */ -}}
 apiVersion: apisix.apache.org/v2
 kind: ApisixRoute
@@ -18,12 +18,14 @@ spec:
       - {{ required "host is required" .Values.host | quote }}
       paths:
       - /*
+      {{- if .Values.httpsRedirect }}
       exprs:
       - subject:
           scope: Variable
           name: scheme
         op: Equal
         value: https
+      {{- end }}
     backends:
     - serviceName: {{ .Values.serviceName | quote }}
       servicePort: {{ .Values.servicePort }}
@@ -40,6 +42,7 @@ spec:
           set:
             X-Forwarded-Proto: https
             X-Forwarded-Port: "443"
+  {{- if .Values.httpsRedirect }}
   - name: rbac-http
     match:
       hosts:
@@ -61,3 +64,4 @@ spec:
       config:
         uri: "https://$host$request_uri"
         ret_code: 301
+  {{- end }}
