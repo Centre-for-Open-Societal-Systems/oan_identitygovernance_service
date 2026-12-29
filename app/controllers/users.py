@@ -42,17 +42,38 @@ class UsersController(BaseController):
         results = []
         for row in body.users:
             try:
-                results.append({"username": row.username, "status": "ok", "user": await users_svc.create_user(p.username, row.model_dump())})
+                results.append(
+                    {
+                        "username": row.username,
+                        "status": "ok",
+                        "user": await users_svc.create_user(p.username, row.model_dump()),
+                    }
+                )
             except RbacError as e:
                 _logger.warning("Bulk create of %s failed: %s %s", row.username, e.code, e.message)
-                results.append({"username": row.username, "status": "error", "error_code": e.code, "error": e.message})
+                results.append(
+                    {"username": row.username, "status": "error", "error_code": e.code, "error": e.message}
+                )
         return ok(results)
 
-    async def reset_password(self, user_id: str, realm: str, body: schemas.PasswordResetIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def reset_password(
+        self,
+        user_id: str,
+        realm: str,
+        body: schemas.PasswordResetIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         """A new temporary password, to be changed at the next login. Empty `password`: one is generated and returned once."""
         return ok(await users_svc.reset_password(p.username, realm, user_id, body.password))
 
-    async def list_users(self, realm: str, search: str | None = None, first: int = 0, max: int = 50, _: Principal = Depends(require(*READ_USERS))):
+    async def list_users(
+        self,
+        realm: str,
+        search: str | None = None,
+        first: int = 0,
+        max: int = 50,
+        _: Principal = Depends(require(*READ_USERS)),
+    ):
         params = {"first": first, "max": min(max, 200), **({"search": search} if search else {})}
         reps = (await keycloak.request("GET", f"/{check_realm(realm)}/users", params=params)).json()
         return ok([UserOut.of(u) for u in reps])
@@ -61,7 +82,11 @@ class UsersController(BaseController):
         """Client roles the user holds in each managed application, read live from Keycloak."""
         out = []
         for client in await managed_clients(check_realm(realm)):
-            held = (await keycloak.request("GET", f"/{realm}/users/{user_id}/role-mappings/clients/{client['id']}")).json()
+            held = (
+                await keycloak.request(
+                    "GET", f"/{realm}/users/{user_id}/role-mappings/clients/{client['id']}"
+                )
+            ).json()
             if held:
                 out.append({"client_id": client["clientId"], "roles": sorted(r["name"] for r in held)})
         return ok(out)
@@ -72,7 +97,13 @@ class UsersController(BaseController):
     async def enable(self, user_id: str, realm: str, p: Principal = Depends(require(*WRITE_USERS))):
         return ok(await users_svc.set_status(p.username, realm, user_id, True))
 
-    async def update_user(self, user_id: str, realm: str, body: schemas.UserUpdateIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def update_user(
+        self,
+        user_id: str,
+        realm: str,
+        body: schemas.UserUpdateIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         return ok(await users_svc.update_user(p.username, realm, user_id, body.model_dump()))
 
     async def delete_user(self, user_id: str, realm: str, p: Principal = Depends(require(*WRITE_USERS))):
@@ -83,8 +114,20 @@ class UsersController(BaseController):
         reps = (await keycloak.request("GET", f"/{check_realm(realm)}/users/{user_id}/groups")).json()
         return ok([GroupOut.of(g) for g in reps])
 
-    async def grant(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def grant(
+        self,
+        user_id: str,
+        realm: str,
+        body: schemas.RoleAssignIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), True))
 
-    async def revoke(self, user_id: str, realm: str, body: schemas.RoleAssignIn, p: Principal = Depends(require(*WRITE_USERS))):
+    async def revoke(
+        self,
+        user_id: str,
+        realm: str,
+        body: schemas.RoleAssignIn,
+        p: Principal = Depends(require(*WRITE_USERS)),
+    ):
         return ok(await users_svc.assign_role(p.username, realm, user_id, body.model_dump(), False))

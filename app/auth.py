@@ -6,6 +6,7 @@
 
 All are Keycloak RS256 tokens. Rights are the caller's `realm-management` client roles.
 """
+
 from dataclasses import dataclass, field
 
 import jwt
@@ -107,8 +108,13 @@ async def current_principal(request: Request) -> Principal:
     roles = set(claims.get("resource_access", {}).get(REALM_MANAGEMENT, {}).get("roles", []))
     use_caller_token(token)
     return Principal(
-        sub=claims["sub"], username=claims.get("preferred_username", claims["sub"]), roles=roles,
-        email=claims.get("email"), name=claims.get("name"), source=source, token=token,
+        sub=claims["sub"],
+        username=claims.get("preferred_username", claims["sub"]),
+        roles=roles,
+        email=claims.get("email"),
+        name=claims.get("name"),
+        source=source,
+        token=token,
     )
 
 

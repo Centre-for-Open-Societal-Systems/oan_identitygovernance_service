@@ -13,3 +13,25 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B", "C901", "RUF"]
+ignore = [
+  "B008", # FastAPI dependencies are declared as argument defaults
+  "B904", # raise inside except without from
+  "E741", # ambiguous variable name
+  "RUF012", # pydantic settings fields, not shared class state
+  "E501", # line too long
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 20
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true

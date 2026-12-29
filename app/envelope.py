@@ -49,14 +49,17 @@ class RbacExceptionHandler(BaseExceptionHandler):
             await super().base_exception_handler(request, exc)  # logs the traceback
         _logger.log(
             logging.ERROR if exc.status_code >= 500 else logging.WARNING,
-            "%s %s -> %s %s: %s", request.method, request.url.path, exc.status_code, exc.code, exc.message,
+            "%s %s -> %s %s: %s",
+            request.method,
+            request.url.path,
+            exc.status_code,
+            exc.code,
+            exc.message,
         )
         return fail(exc.code, exc.message, exc.status_code)
 
     async def request_validation_exception_handler(self, request: Request, exc):
-        message = "; ".join(
-            f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
-        )
+        message = "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors())
         _logger.warning("%s %s -> 422 INVALID_INPUT: %s", request.method, request.url.path, message)
         return fail("INVALID_INPUT", message, 422)
 

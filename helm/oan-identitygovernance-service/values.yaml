@@ -5,7 +5,7 @@ global:
   keycloakBaseUrl: 'https://keycloak.{{ .Release.Namespace }}.openg2p.org'
 
 image:
-  registry: docker.io
+  registry: ""  # the packaged chart has the full ECR name in repository
   repository: openg2p/oan-identitygovernance-service
   tag: develop
   pullPolicy: Always
@@ -82,6 +82,9 @@ applications:
   staff/grievance-service: service
   staff/a2c-service: service
   staff/oan-client: service
+  # No admin API: only their Keycloak client roles (Dashboard Viewer, Reports Viewer) are assigned here.
+  staff/oan-dashboards: service
+  staff/oan-reports-central: service
 
 command: []
 args: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8000']

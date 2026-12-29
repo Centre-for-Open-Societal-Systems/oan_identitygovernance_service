@@ -8,6 +8,11 @@
 //  staging        -> promote what develop built from the same source tree (ci/package_chart.py promote: the image
 //                    gets the <version>-staging.<build> tag, the chart is repackaged), then deploy both charts to
 //                    the QA cluster (qa.oanstaging.com) with oan-qa-kubeconfig and publish to repository/staging.
+//  main           -> builds and deploys nothing: staging's charts of this same source tree and its image get the version
+//                    <version>-rc.<build>, are published to repository/staging, and ci/package_chart.py release-uat
+//                    opens the oan-helm pull request that moves the UAT release files
+//                    (environments/ati/oan-identitygovernance-{service,gateway}.chart). Merge staging into main with a
+//                    merge commit, not squash.
 //
 //  Tags:  <version of pyproject.toml>-<branch>.<build>, e.g. 0.0.0-develop.2 (= chart version), like oan_a2c.
 //  Credentials: aws-ecr-creds (ECR push/retag), oan-dev-kubeconfig / oan-qa-kubeconfig (file; the deployer
@@ -57,6 +62,11 @@ pipeline {
                         -f helm/environments/dev/oan-identitygovernance-service.yaml
                     helm lint helm/oan-identitygovernance-service \
                         -f helm/environments/staging/oan-identitygovernance-service.yaml
+                    helm lint helm/oan-identitygovernance-service \
+                        -f helm/environments/uat/oan-identitygovernance-service.yaml
+                    for env in dev staging uat; do
+                        helm lint apisix/k8s -f "helm/environments/$env/oan-identitygovernance-gateway.yaml"
+                    done
                 '''
             }
         }
@@ -110,7 +120,8 @@ pipeline {
                     env.IMAGE_TAG = env.IMMUTABLE_TAG
                     env.SOURCE_COMMIT = sh(returnStdout: true, script: 'git rev-parse --verify HEAD').trim()
                     env.COMMIT_SUBJECT = sh(returnStdout: true, script: 'git log -1 --pretty=%s').trim()
-                    env.IMAGE_REPOSITORY = env.ECR_REPO   // registry is a separate value of the chart
+                    // With the registry: promote only tags images whose repository names ECR.
+                    env.IMAGE_REPOSITORY = "${env.IMAGE_REGISTRY}/${env.ECR_REPO}"
                 }
                 withCredentials([[
                     $class: 'AmazonWebServicesCredentialsBinding',
@@ -244,6 +255,46 @@ pipeline {
                     withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
                         sh 'python3 ci/package_chart.py gateway-publish'
                     }
+                }
+            }
+        }
+
+        // main equals staging, so its image and charts exist already: they only get the -rc version. Merging the pull
+        // request approves the release; oan-helm's environments/ati/install/identitygovernance.sh then installs it with
+        // helm/environments/uat.
+        stage('main → release candidate charts') {
+            when { branch 'main' }
+            steps {
+                script {
+                    env.IMMUTABLE_TAG = sh(returnStdout: true, script: 'python3 ci/package_chart.py version').trim()
+                    env.IMAGE_TAG = env.IMMUTABLE_TAG
+                    env.SOURCE_COMMIT = sh(returnStdout: true, script: 'git rev-parse --verify HEAD').trim()
+                    env.COMMIT_SUBJECT = sh(returnStdout: true, script: 'git log -1 --pretty=%s').trim()
+                    env.IMAGE_REPOSITORY = "${env.IMAGE_REGISTRY}/${env.ECR_REPO}"
+                    // The workspace holds main only; promote needs the staging and develop commits the chart index names.
+                    withCredentials([gitUsernamePassword(credentialsId: scm.userRemoteConfigs[0].credentialsId, gitToolName: 'Default')]) {
+                        sh 'git fetch --quiet --no-tags origin +refs/heads/staging:refs/remotes/origin/staging +refs/heads/develop:refs/remotes/origin/develop'
+                    }
+                }
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-ecr-creds'
+                ]]) {
+                    sh 'python3 ci/package_chart.py promote'
+                }
+                sh 'python3 ci/package_chart.py gateway-package'
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh 'python3 ci/package_chart.py publish'
+                    sh 'python3 ci/package_chart.py gateway-publish'
+                }
+            }
+        }
+
+        stage('main → UAT release PR (oan-helm)') {
+            when { branch 'main' }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh 'python3 ci/package_chart.py release-uat'
                 }
             }
         }

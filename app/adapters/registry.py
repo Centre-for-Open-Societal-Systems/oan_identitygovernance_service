@@ -1,6 +1,6 @@
 """Calls to the IAM staff portal's `/applications/*` endpoints for registry applications."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -33,7 +33,9 @@ class RegistryAdapter:
 
     def __init__(self, client: dict, token: str) -> None:
         if not client.get("rootUrl"):
-            raise RbacError("NO_ADMIN_API", f"Application {client['clientId']} has no admin API URL (root URL)", 409)
+            raise RbacError(
+                "NO_ADMIN_API", f"Application {client['clientId']} has no admin API URL (root URL)", 409
+            )
         self._client_id = client["clientId"]
         self._base_url = client["rootUrl"].rstrip("/")
         csrf = str(uuid4())
@@ -62,7 +64,7 @@ class RegistryAdapter:
                 "sender_app_mnemonic": "central-rbac",
                 "sender_app_url": _config.public_url,
                 "request_id": str(uuid4()),
-                "request_timestamp": datetime.now(timezone.utc).isoformat(),
+                "request_timestamp": datetime.now(UTC).isoformat(),
             },
             "request_body": {"request_payload": payload},
         }
@@ -119,7 +121,8 @@ class RegistryAdapter:
         """Return active registry applications (those with `api_url` set) from IAM."""
         apps = self._rows(await self._post("/applications/get_applications", {}))
         return [
-            app for app in apps
+            app
+            for app in apps
             if app.get("active", True) and app.get("api_url") and app.get("application_mnemonic")
         ]
 
@@ -164,7 +167,12 @@ class RegistryAdapter:
             return self._app_id_cache
         apps = self._rows(await self._post("/applications/get_applications", {}))
         for app in apps:
-            names = {app.get("application_mnemonic"), app.get("mnemonic"), app.get("client_id"), app.get("name")}
+            names = {
+                app.get("application_mnemonic"),
+                app.get("mnemonic"),
+                app.get("client_id"),
+                app.get("name"),
+            }
             if self._client_id in names and app.get("id") is not None:
                 self._app_id_cache = str(app["id"])
                 return self._app_id_cache
@@ -195,7 +203,9 @@ class RegistryAdapter:
         )
         for m in mappings:
             if m.get("id") is not None:
-                await self._post("/applications/delete_role_permission", {"application_id": app_id, "id": str(m["id"])})
+                await self._post(
+                    "/applications/delete_role_permission", {"application_id": app_id, "id": str(m["id"])}
+                )
         await self._post("/applications/delete_role", {"application_id": app_id, "id": role_id})
 
     async def _permissions_by_id(self, app_id: str) -> dict[str, dict]:
@@ -205,7 +215,9 @@ class RegistryAdapter:
     async def list_catalogue(self) -> list[dict]:
         """Every permission IAM defines for the application, as the {resource, action} pairs a role can be given."""
         by_id = await self._permissions_by_id(await self._app_id())
-        pairs = {_split_mnemonic(p["permission_mnemonic"]) for p in by_id.values() if p.get("permission_mnemonic")}
+        pairs = {
+            _split_mnemonic(p["permission_mnemonic"]) for p in by_id.values() if p.get("permission_mnemonic")
+        }
         return [{"resource": r, "action": a} for r, a in sorted(pairs)]
 
     async def get_permissions(self, name: str, doctype: str | None = None) -> list[dict]:
@@ -241,7 +253,9 @@ class RegistryAdapter:
                 raise RbacError("SERVICE_ERROR", f"Failed to resolve role '{name}' in IAM", 502)
 
         by_id = await self._permissions_by_id(app_id)
-        id_by_mnemonic = {p["permission_mnemonic"]: pid for pid, p in by_id.items() if p.get("permission_mnemonic")}
+        id_by_mnemonic = {
+            p["permission_mnemonic"]: pid for pid, p in by_id.items() if p.get("permission_mnemonic")
+        }
 
         wanted_mnemonics = {_mnemonic(p["resource"], p["action"]) for p in pairs}
         unknown = wanted_mnemonics - set(id_by_mnemonic)
