@@ -1,0 +1,76 @@
+name: Linters
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  commit-lint:
+    name: Semantic Commits
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 200
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          check-latest: true
+
+      - name: Check commit titles
+        run: |
+          npm install --no-save @commitlint/cli @commitlint/config-conventional
+          npx commitlint --verbose --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }}
+
+  linter:
+    name: Linter
+    runs-on: ubuntu-latest
+    env:
+      SEMGREP_SEND_METRICS: "off"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: pre-commit/action@v3.0.1
+        with:
+          extra_args: --all-files --show-diff-on-failure
+
+      - name: Run Semgrep rules
+        run: |
+          pip install semgrep
+          semgrep scan --error --metrics=off --config r/python.lang.correctness --config r/python.fastapi
+
+  deps-vulnerable-check:
+    name: Vulnerable Dependency Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install and run pip-audit
+        run: |
+          pip install pip-audit
+          # orjson 3.13.0 is the latest release and has no fix. openg2p-fastapi-common requires it.
+          # Remove these ignores when a fixed orjson is out.
+          pip-audit --desc on \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406 \
+            .

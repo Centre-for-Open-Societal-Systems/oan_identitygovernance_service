@@ -2,8 +2,5 @@ dependencies:
 - name: common
   repository: https://openg2p.github.io/openg2p-helm
   version: 2.30.0
-- name: postgres-init
-  repository: https://openg2p.github.io/openg2p-helm
-  version: 1.2.0
-digest: sha256:e28f5c8fe44a538c9c11827c9a9c805c0f62180aff8c911be095cc0e2a04aef1
-generated: "2026-11-24T09:20:11.462798+05:30"
+digest: sha256:b79cbd020829c3cd00f9dfab15fb76ced36b975e99cce4fd13ce12ff81580a20
+generated: "2026-12-03T00:26:11.853252+05:30"

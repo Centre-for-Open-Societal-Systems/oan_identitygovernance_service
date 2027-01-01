@@ -1,16 +1,37 @@
 [project]
 name = "central-rbac"
-version = "0.1.0"
+version = "0.0.0"
 description = "Central RBAC control plane over Keycloak and managed services"
 requires-python = ">=3.12"
 dependencies = [
   "openg2p-fastapi-common>=1.1.6",
-  "sqlalchemy[asyncio]>=2.0.20",
-  "asyncpg>=0.29",
   "pydantic[email]>=2.8",
   "httpx>=0.27",
   "pyjwt[crypto]>=2.9",
+  "greenlet>=3.0",
 ]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B", "C901", "RUF"]
+ignore = [
+  "B008", # FastAPI dependencies are declared as argument defaults
+  "B904", # raise inside except without from
+  "E741", # ambiguous variable name
+  "RUF012", # pydantic settings fields, not shared class state
+  "E501", # line too long
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 20
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true

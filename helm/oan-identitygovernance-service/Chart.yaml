@@ -8,10 +8,6 @@ dependencies:
 - name: common
   repository: https://openg2p.github.io/openg2p-helm
   version: 2.30.0
-- name: postgres-init
-  version: 1.2.0
-  repository: https://openg2p.github.io/openg2p-helm
-  condition: postgres-init.enabled
 home: https://github.com/Centre-for-Open-Societal-Systems/oan_identitygovernance_service
 sources:
 - https://github.com/Centre-for-Open-Societal-Systems/oan_identitygovernance_service
