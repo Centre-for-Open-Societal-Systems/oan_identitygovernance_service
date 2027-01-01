@@ -13,7 +13,7 @@ this file only holds the constants of this repository and loads that file at OAN
     package_chart.py release-uat   main: opens the oan-helm pull request that points UAT at the release candidate
 
 On main the version is <version>-rc.<BUILD_NUMBER>, a release candidate for UAT: promote takes the staging chart of this
-source tree, and publish adds it to repository/staging/ (config entry "release_candidate").
+source tree, and publish adds it to repository/main/ (config entry "release_candidate").
 
 See the docstring of app_chart.py for the environment each action needs.
 """
@@ -54,8 +54,7 @@ CONFIG = {
     "release_candidate": {
         "values_overlay": "helm/environments/uat/oan-identitygovernance-service.yaml",
         "gateway_values_overlay": "helm/environments/uat/oan-identitygovernance-gateway.yaml",
-        "install": 'Then run ONLY="identitygovernance identitygovernance-gateway" '
-        "environments/ati/install/identitygovernance.sh from an up-to-date oan-helm main.",
+        "install": "The same Jenkins build installs it on UAT; merge once that build is green.",
     },
 }
 
