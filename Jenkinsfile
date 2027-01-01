@@ -8,23 +8,26 @@
 //  staging        -> promote what develop built from the same source tree (ci/package_chart.py promote: the image
 //                    gets the <version>-staging.<build> tag, the chart is repackaged), then deploy both charts to
 //                    the QA cluster (qa.oanstaging.com) with oan-qa-kubeconfig and publish to repository/staging.
-//  main           -> builds and deploys nothing: staging's charts of this same source tree and its image get the version
-//                    <version>-rc.<build>, are published to repository/staging, and ci/package_chart.py release-uat
+//  main           -> builds nothing: staging's charts of this same source tree and its image get the version
+//                    <version>-rc.<build>, are published to repository/main, and ci/package_chart.py release-uat
 //                    opens the oan-helm pull request that moves the UAT release files
-//                    (environments/ati/oan-identitygovernance-{service,gateway}.chart). Merge staging into main with a
+//                    (environments/ati/oan-identitygovernance-{service,gateway}.chart). Once the GitHub checks are
+//                    green, both are installed on UAT (ATI oan-cluster) from that pull request's branch with
+//                    uat-identitygovernance-kubeconfig. Merge staging into main with a
 //                    merge commit, not squash.
 //
 //  Tags:  <version of pyproject.toml>-<branch>.<build>, e.g. 0.0.0-develop.2 (= chart version), like oan_a2c.
 //  Credentials: aws-ecr-creds (ECR push/retag), oan-dev-kubeconfig / oan-qa-kubeconfig (file; the deployer
 //               ServiceAccount, which needs the namespace in deployNamespaces of oan-helm's cluster-access values),
-//               oan-helm-fork-token (publishing the chart).
+//               uat-identitygovernance-kubeconfig (file; environments/ati/rbac/identitygovernance-deployer-rbac.yaml
+//               of oan-helm), oan-helm-fork-token (publishing the chart).
 // =============================================================================
 pipeline {
     agent any
 
     options {
         disableConcurrentBuilds()
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 105, unit: 'MINUTES')
     }
 
     environment {
@@ -259,9 +262,9 @@ pipeline {
             }
         }
 
-        // main equals staging, so its image and charts exist already: they only get the -rc version. Merging the pull
-        // request approves the release; oan-helm's environments/ati/install/identitygovernance.sh then installs it with
-        // helm/environments/uat.
+        // main equals staging, so its image and charts exist already: they only get the -rc version. The last stage installs
+        // them on UAT from the branch of the oan-helm pull request, with helm/environments/uat. Merge that pull request once
+        // the build is green, so oan-helm records what UAT runs.
         stage('main → release candidate charts') {
             when { branch 'main' }
             steps {
@@ -295,6 +298,71 @@ pipeline {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
                     sh 'python3 ci/package_chart.py release-uat'
+                }
+            }
+        }
+
+        // Nothing reaches UAT unless every GitHub check of this commit passed, as in oan_farmer_app_service. It waits up to 30
+        // minutes for running ones, here and not in the next stage, which holds the only executor of its label.
+        stage('main → checks green') {
+            when { branch 'main' }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh '''#!/usr/bin/env bash
+                        set -euo pipefail
+                        check=$(mktemp)
+                        trap 'rm -f "$check"' EXIT
+                        curl -fsSL --retry 3 -o "$check" \
+                            https://raw.githubusercontent.com/Centre-for-Open-Societal-Systems/oan-helm/main/scripts/ci/require_green_checks.sh
+                        bash "$check" Centre-for-Open-Societal-Systems/oan_identitygovernance_service HEAD
+                    '''
+                }
+            }
+        }
+
+        // Every merge to main is installed on UAT, from the branch the release pull request was opened with: only the service and its route,
+        // never the UI, which has its own repository and release. The script stops before any change when the
+        // cluster is not oan-cluster, the version cannot be told to be newer than what UAT runs (the first -rc after a -staging
+        // version of the same N.N.N is installed by hand), or the dry run fails. After a failed install, fix the cause and
+        // start a build of main by hand (only that may upgrade a failed release).
+        stage('main → UAT oan-cluster (helm)') {
+            when { beforeAgent true; branch 'main' }
+            // The registries' prod deploys run here: ATI allows only the Jenkins controller's address. It has one executor,
+            // shared with them, and neither helm nor kubectl: both run from the images those deploys use. Never build here.
+            agent { label 'ati-prod-deploy' }
+            options { timeout(time: 60, unit: 'MINUTES') }
+            steps {
+                script {
+                    env.RETRY_FAILED = currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause').isEmpty() ? '0' : '1'
+                }
+                withCredentials([file(credentialsId: 'uat-identitygovernance-kubeconfig', variable: 'KUBECONFIG')]) {
+                    sh '''#!/usr/bin/env bash
+                        set -euo pipefail
+                        release="uat/oan-identitygovernance-service-$IMMUTABLE_TAG"
+                        rm -rf oan-helm-uat uat-tools
+                        trap 'rm -rf "$WORKSPACE/oan-helm-uat" "$WORKSPACE/uat-tools"' EXIT
+                        git clone --quiet --depth 1 --filter=blob:none --sparse --no-checkout --branch "$release" \
+                            https://github.com/Centre-for-Open-Societal-Systems/oan-helm.git oan-helm-uat
+                        cd oan-helm-uat
+                        git sparse-checkout set scripts/ci environments/ati
+                        git checkout --quiet "$release"
+
+                        # Commands on PATH, not functions: oan-helm's scripts start shells of their own. Temporary files
+                        # go under the workspace, the only folder the containers see.
+                        mkdir -p "$WORKSPACE/uat-tools/tmp"
+                        tool() {
+                            {
+                                echo '#!/bin/sh'
+                                echo 'exec docker run --rm -i --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e KUBECONFIG=/kubeconfig -v "$KUBECONFIG:/kubeconfig:ro" -v "$WORKSPACE:$WORKSPACE" -w "$PWD" '"$2"' "$@"'
+                            } > "$WORKSPACE/uat-tools/$1"
+                            chmod +x "$WORKSPACE/uat-tools/$1"
+                        }
+                        tool helm alpine/helm:3.19.0
+                        tool kubectl registry.k8s.io/kubectl:v1.31.4
+                        export PATH="$WORKSPACE/uat-tools:$PATH" TMPDIR="$WORKSPACE/uat-tools/tmp"
+
+                        bash scripts/ci/deliver_uat_app.sh identitygovernance identitygovernance identitygovernance-gateway
+                    '''
                 }
             }
         }
